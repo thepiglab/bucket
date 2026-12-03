@@ -1,5 +1,5 @@
 {
- "_comment": "Rough fundus polylines (medial->lateral) of the central sulcus (cs) and precentral sulcus (pre), canonical RAS+ voxel [x,y] per axial slice z. Hand-placed from the NCCT; snapped to CSF by tools/m1/segment_m1.py.",
+ "_comment": "Rough fundus polylines (medial->lateral) of the central sulcus (cs) and precentral sulcus (pre), canonical RAS+ voxel [x,y] per axial slice z. Hand-placed from the NCCT; snapped to CSF by tools/m1/segment_m1.py. Not extended in round 2: above z=66 the vertex is blurred by partial volume with the skull; below z=48 the central sulcus cannot be followed (left: hypodense, flattened-sulci region at z~40-46; right: sulcal pattern ambiguous around the dense focus at z~44-48).",
  "R": {
   "66": {"cs": [[291,222],[305,228],[320,236],[335,244],[348,250]],
          "pre": [[291,282],[305,285],[320,280],[330,268],[340,258],[348,254]]},

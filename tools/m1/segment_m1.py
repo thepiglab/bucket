@@ -12,9 +12,11 @@ Per axial slice between the top and bottom annotated slice:
   1. rough polylines are linearly interpolated between annotated slices;
   2. each is snapped to the sulcal CSF by a minimum-cost path (dark = cheap);
   3. the polygon between the two sulcus paths is filled;
-  4. it is restricted to parenchyma (HU 20-70 after light smoothing) inside the
-     skull that lies within DEPTH_MM of sulcal/subarachnoid CSF, i.e. the cortical
-     ribbon plus the gyral white-matter core, not deep white matter.
+  4. it is restricted to parenchyma (HU 20-55 after light smoothing) inside the
+     skull that lies within DEPTH_MM of sulcal/subarachnoid CSF in the same axial
+     slice, i.e. the cortical ribbon plus the gyral white-matter core, not deep
+     white matter. (Depth is in-plane: with 2 mm slices a 3-D distance let CSF in
+     the next slice mark deep white matter as "near".)
 Output: uint8 mask in canonical RAS+ order (label value per hemisphere);
 tools/m1/make_m1_labels.py writes the NIfTI in the source grid.
 """
@@ -24,7 +26,7 @@ from scipy import ndimage as ndi
 from skimage.graph import route_through_array
 from skimage.draw import polygon as fill_polygon
 
-DEPTH_MM = 7.0
+DEPTH_MM = 5.0
 PAR_LO, PAR_HI = 20.0, 55.0
 NPTS = 9
 
@@ -67,8 +69,9 @@ def segment(vol, spacing, ic, ann, labels):
     sm = ndi.gaussian_filter(vol, (0.7, 0.7, 0))
     par = ic & (sm >= PAR_LO) & (sm <= PAR_HI)
     csf = ic & (sm < PAR_LO)
-    # depth from CSF measured within each axial slice and across slices (anisotropic EDT)
-    depth = ndi.distance_transform_edt(~csf, sampling=spacing)
+    # depth from CSF, measured within each axial slice
+    depth = np.stack([ndi.distance_transform_edt(~csf[:, :, z], sampling=spacing[:2])
+                      for z in range(vol.shape[2])], 2)
     near = par & (depth <= DEPTH_MM)
     out = np.zeros(vol.shape, np.uint8)
     paths = {}
