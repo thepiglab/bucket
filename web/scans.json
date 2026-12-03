@@ -1,0 +1,6 @@
+[
+  { "name": "0188 cta", "file": "data/sub-stroke0188_ses-01_cta.nii.gz" },
+  { "name": "0188 ncct", "file": "data/sub-stroke0188_ses-01_ncct.nii.gz" },
+  { "name": "0189 cta", "file": "data/sub-stroke0189_ses-01_cta.nii.gz" },
+  { "name": "0189 ncct", "file": "data/sub-stroke0189_ses-01_ncct.nii.gz" }
+]

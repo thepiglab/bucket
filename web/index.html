@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ct</title>
+<link rel="preload" href="fonts/ObelMono-VF.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <label>scan <select id="scan"></select></label>
+  <label>render <select id="preset" title="keys 1–5"></select></label>
+  <label>window <select id="window"></select></label>
+  <span class="seg" id="axis" title="keys Z Y X">axis
+    <button data-v="2" class="on">axial</button><button data-v="1">coronal</button><button data-v="0">sagittal</button>
+  </span>
+  <span class="seg" id="below" title="key F">show
+    <button data-v="1" class="on">inferior</button><button data-v="0">superior</button>
+  </span>
+  <span class="seg" id="cap" title="key C">cap
+    <button data-v="1" class="on">on</button><button data-v="0">off</button>
+  </span>
+  <span class="seg" id="help" title="key H">help
+    <button data-v="1" class="on">on</button><button data-v="0">off</button>
+  </span>
+  <output id="meta"></output>
+</header>
+<main id="stage">
+  <canvas id="gl"></canvas>
+  <section id="v3">
+    <span class="ax">R</span><span class="ax">A</span><span class="ax">S</span>
+    <dl class="help">
+      <dt>move</dt><dd>scrub slice</dd>
+      <dt>click</dt><dd>pin / unpin slice</dd>
+      <dt>drag</dt><dd>orbit</dd>
+      <dt>shift drag</dt><dd>pan</dd>
+      <dt>wheel</dt><dd>zoom</dd>
+      <dt>↑ ↓</dt><dd>step slice</dd>
+      <dt>Z Y X</dt><dd>slice axis</dd>
+      <dt>F</dt><dd>flip shown side</dd>
+      <dt>C</dt><dd>slice cap</dd>
+      <dt>1–5</dt><dd>render preset</dd>
+      <dt>R</dt><dd>reset view</dd>
+      <dt>drop file</dt><dd>open .nii / .nii.gz</dd>
+    </dl>
+  </section>
+  <div id="ruler" title="drag · ↑↓ · click the 3D view to pin">
+    <b id="end-hi"></b><b id="end-lo"></b>
+    <div id="track"></div>
+    <div id="fill"></div>
+    <div id="mark"><i></i><span></span></div>
+  </div>
+  <section id="v2">
+    <span class="o t">A</span><span class="o b">P</span><span class="o l">R</span><span class="o r">L</span>
+    <dl class="help">
+      <dt>wheel</dt><dd>step slice</dd>
+      <dt>drag</dt><dd>window / level</dd>
+      <dt>hover</dt><dd>read HU</dd>
+    </dl>
+    <output class="c tl" id="pos"></output>
+    <output class="c bl" id="wl"></output>
+    <output class="c br" id="hu"></output>
+  </section>
+  <div id="progress"></div>
+  <div id="msg"></div>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

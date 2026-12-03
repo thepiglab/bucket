@@ -1,0 +1,5 @@
+crate/target/
+web/pkg/
+web/data/
+__pycache__/
+.DS_Store
