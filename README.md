@@ -55,8 +55,12 @@ python3 -m http.server 8173 --directory web  # http://localhost:8173
 | ruler | drag | select slice |
 | slice view | wheel / `↑ ↓` | step slice (shift ×10) |
 | | drag | window / level |
-| | hover | read HU |
+| | hover | read HU (and label name) |
+| | ctrl-wheel / pinch | zoom |
+| | shift-drag | pan when zoomed |
+| | double-click | reset zoom |
 | anywhere | `H` | help overlay |
+| | `M` | anatomical labels on / off |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -106,6 +110,35 @@ Four head CTs from two stroke subjects ship in `web/data/`, so the viewer works 
 | `0189 ncct` | non-contrast CT | 18 MB |
 
 From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.0 (see [`web/data/LICENSE.md`](web/data/LICENSE.md)).
+
+### Labels
+
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` toggles them.
+
+| id | structure | colour | scans | how |
+|---|---|---|---|---|
+| 1 / 2 | middle meningeal artery, L / R | cyan | CTAs | centreline polylines traced along the inner-table groove, drawn as a 1 mm tube |
+| 3 / 4 | precentral gyrus (M1), L / R | pink / violet | all four | central + precentral sulcus traced on the NCCT, filled to cortex, registered to the CTA |
+| 5 / 6 | MMA groove / bony canal, L / R | green | CTAs | inner-table voxels near the MMA line that are narrower than a 2 mm-radius ball |
+
+| scan | MMA | M1 | groove |
+|---|---|---|---|
+| 0188 | frontal branch both sides, left parietal branch | slices 48–66 both sides | L 157 / R 182 voxels |
+| 0189 | frontal branch both sides | L 60–66, R 56–66 (sulcus not traceable lower) | L 25 / R 0 voxels (venous-dominated) |
+
+```
+web/scans.json        "lines": labels/<scan>.mma.json     MMA polylines (RAS+ voxel indices)
+                      "labelmap": data/<scan>_labels.nii.gz  uint8 map, same grid as the scan
+web/labels/labels.json  id -> name, side, colour
+
+tools/m1/annotations/*.json --make_m1_labels.py--> <scan>_labels_m1     (ids 3/4)
+web/labels/*.mma.json       --mma_groove.py-----> <scan>_labels_groove (ids 5/6)
+both + MMA tube             --merge_labels.py---> <scan>_labels.nii.gz
+```
+
+Not labelled: the MMA from the foramen spinosum to the pterion, and the MMA on the NCCTs.
+These are a visualisation aid, traced semi-automatically, not a clinical annotation.
+The scripts need `numpy scipy scikit-image nibabel`.
 
 ### More scans
 
@@ -249,8 +282,10 @@ On a cluster, run the server inside a job on a compute node and tunnel through t
 | `crate/` | Rust core (`lib.rs` is the JS API) |
 | `web/` | page, JS shell, styles, font |
 | `web/pkg/` | build output (ignored) |
-| `web/data/` | demo dataset (4 scans) |
+| `web/data/` | demo dataset (4 scans + label maps) |
+| `web/labels/` | label table, MMA polylines |
 | `tools/` | ISLES'24 fetch / download, remote data server |
+| `tools/m1/` | labelling scripts and annotations |
 | `tools/slurm/` | Slurm jobs: download array, data server |
 | `data/` | full datasets (ignored) |
 | `docs/` | README images (WebP) |

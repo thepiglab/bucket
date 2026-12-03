@@ -4,7 +4,10 @@ web/data/*
 !web/data/LICENSE.md
 !web/data/sub-stroke*_ses-01_cta.nii.gz
 !web/data/sub-stroke*_ses-01_ncct.nii.gz
+!web/data/sub-stroke*_ses-01_cta_labels.nii.gz
+!web/data/sub-stroke*_ses-01_ncct_labels.nii.gz
 __pycache__/
 .DS_Store
 /data/
 /logs/
+tools/m1/preview/

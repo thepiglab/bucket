@@ -28,7 +28,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  pinned: false, below: true, cap: true, help: true,
+  pinned: false, below: true, cap: true, help: true, labels: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -44,6 +44,134 @@ function frame(quality) {
     el.style.visibility = tips.length ? "visible" : "hidden";
     el.style.transform = `translate(${tips[2 * i]}px, ${tips[2 * i + 1]}px) translate(-50%, -50%)`;
   });
+  placeLabels();
+}
+
+// ---- anatomical labels ----
+// Two layers per scan, both optional: an integer label map on the scan's grid (regions,
+// tinted by the core in both views) and polylines per side in canonical voxel indices
+// (vessel centrelines: the core draws them in 3D, the tags and slice marks are DOM).
+
+// Label table: id -> { name, abbrev, side, color }. Ids missing from it get a fallback hue.
+const table = new Map();
+{
+  const rows = await fetch("labels/labels.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const lut = new Uint8Array(1024);
+  for (let id = 1; id < 256; id++) {
+    const h = (id * 137.5) % 360, f = (n) => { const k = (n + h / 60) % 6; return 255 * (1 - 0.75 * Math.max(0, Math.min(k, 4 - k, 1))); };
+    lut.set([f(5), f(3), f(1), 255], 4 * id);
+  }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const m = /^#([0-9a-f]{6})$/i.exec(row.color ?? "");
+    if (!(row.id > 0 && row.id < 256) || !m) continue;
+    table.set(row.id, row);
+    lut.set([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), 4 * row.id);
+  }
+  viewer.set_label_colors(lut);
+}
+const labelName = (id) => {
+  const row = table.get(id);
+  return row ? `${row.name} ${row.side ?? ""}`.trim() : `label ${id}`;
+};
+
+let mapIds = []; // ids present in the loaded label map
+function setLabelmap(ids) {
+  mapIds = ids;
+  $("legend").replaceChildren(...ids.map((id) => {
+    const li = document.createElement("li"), sw = document.createElement("i");
+    sw.style.background = table.get(id)?.color ?? "#888";
+    li.append(sw, labelName(id));
+    return li;
+  }));
+  labelState();
+}
+
+function labelState() {
+  const any = !!labels || mapIds.length > 0;
+  $("labels").classList.toggle("na", !any);
+  $("labels").title = any ? "key M · anatomical labels" : "no labels for this scan";
+  $("legend").hidden = !state.labels;
+}
+
+let labels = null; // { sides: [{ tag, segments: [{ name, points }], anchor }] }
+const pool = { tag: [], xm: [] };
+
+function parseLabels(doc, dims) {
+  if (!doc?.sides || doc.dims?.some((d, i) => d !== dims[i])) return null;
+  const sides = Object.entries(doc.sides).map(([side, { segments }]) => {
+    const segs = segments.filter((s) => s.points?.length > 1);
+    const main = segs[0]?.points ?? [];
+    return {
+      tag: `${doc.abbrev ?? "label"} ${side[0].toUpperCase()}`,
+      segments: segs,
+      anchor: main[Math.floor(main.length * 0.4)],
+    };
+  }).filter((s) => s.anchor);
+  return sides.length ? { sides } : null;
+}
+
+function setLabels(next) {
+  labels = next;
+  const lines = [];
+  for (const side of labels?.sides ?? []) {
+    for (const { points } of side.segments) {
+      for (let i = 1; i < points.length; i++) lines.push(...points[i - 1], ...points[i]);
+    }
+  }
+  viewer.set_labels(new Float32Array(lines));
+  labelState();
+}
+
+// Reuse DOM nodes: `kind` is a pool name, `i` the index of the node to show.
+function node(kind, parent, i, html) {
+  let el = pool[kind][i];
+  if (!el) {
+    el = pool[kind][i] = document.createElement("span");
+    parent.append(el);
+  }
+  el.className = kind;
+  el.innerHTML = html;
+  el.hidden = false;
+  return el;
+}
+
+function placeLabels() {
+  let nTag = 0, nMark = 0;
+  if (labels && state.labels && state.n) {
+    const a = state.axis, k = state.k;
+    for (const side of labels.sides) {
+      const p = viewer.project(...side.anchor);
+      if (p.length) {
+        const el = node("tag", v3, nTag++, side.tag);
+        el.classList.toggle("out", !p[2]);
+        el.style.transform = `translate(${p[0]}px, ${p[1]}px) translate(0, -50%)`;
+      }
+      // Slice view: a ring where a polyline crosses the slice plane, dots where it runs within it.
+      let named = false;
+      const mark = (pt, cross, title) => {
+        const q = viewer.slice_point(...pt);
+        if (!q.length) return;
+        const text = cross && !named ? `<span>${side.tag}</span>` : "";
+        named ||= cross;
+        const el = node("xm", v2, nMark++, `<i></i>${text}`);
+        el.classList.toggle("dot", !cross);
+        el.title = title;
+        el.style.transform = `translate(${q[0]}px, ${q[1]}px)`;
+      };
+      for (const { name, points } of side.segments) {
+        for (let i = 0; i < points.length; i++) {
+          const p0 = points[i], p1 = points[i + 1];
+          if (Math.abs(p0[a] - k) <= 0.5) mark(p0, false, name);
+          if (p1 && (p0[a] < k) !== (p1[a] < k)) {
+            const t = (k - p0[a]) / (p1[a] - p0[a]);
+            mark(p0.map((v, j) => v + t * (p1[j] - v)), true, name);
+          }
+        }
+      }
+    }
+  }
+  for (let i = nTag; i < pool.tag.length; i++) pool.tag[i].hidden = true;
+  for (let i = nMark; i < pool.xm.length; i++) pool.xm[i].hidden = true;
 }
 
 function invalidate() {
@@ -85,7 +213,8 @@ function readout() {
   $("track").style.setProperty("--tick", `${step * per}px`);
   v3.classList.toggle("pinned", state.pinned);
   $("pos").textContent = `${state.k + 1} / ${state.n}\n${"xyz"[state.axis]} ${((state.k + 0.5) * state.spacing[state.axis]).toFixed(1)} mm`;
-  $("wl").textContent = `L ${Math.round(state.level)}  W ${Math.round(state.width)}`;
+  const zoom = viewer.slice_zoom();
+  $("wl").textContent = `${zoom > 1.005 ? `× ${zoom.toFixed(1)}\n` : ""}L ${Math.round(state.level)}  W ${Math.round(state.width)}`;
 }
 
 function setSlice(k, pin) {
@@ -127,6 +256,7 @@ function setAxis(axis) {
 const switches = {
   below: (v) => viewer.set_below(v),
   cap: (v) => viewer.set_cap(v),
+  labels: (v) => { viewer.set_labels_visible(v); $("legend").hidden = !v; },
   help: (v) => {
     stage.classList.toggle("show-help", v);
     try { localStorage.setItem("ct.help", +v); } catch {}
@@ -187,26 +317,51 @@ const rulerPick = (e) => {
 ruler.addEventListener("pointerdown", (e) => { ruler.setPointerCapture(e.pointerId); rulerPick(e); });
 ruler.addEventListener("pointermove", (e) => { if (ruler.hasPointerCapture(e.pointerId)) rulerPick(e); });
 
-// ---- slice view: hover probes HU, drag sets window/level, wheel steps ----
+// ---- slice view: hover probes HU, drag sets window/level, wheel steps,
+// ctrl-wheel / pinch zooms about the cursor, shift- or right-drag pans ----
+
+function zoomSlice(factor, x, y) {
+  const r = v2.getBoundingClientRect();
+  viewer.zoom_slice(factor, x ?? r.width / 2, y ?? r.height / 2);
+  readout();
+  invalidate();
+}
 
 let wl = null, wheel = 0;
-v2.addEventListener("pointerdown", (e) => { v2.setPointerCapture(e.pointerId); wl = { x: e.clientX, y: e.clientY }; });
+v2.addEventListener("pointerdown", (e) => {
+  v2.setPointerCapture(e.pointerId);
+  wl = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
+});
+v2.addEventListener("contextmenu", (e) => e.preventDefault());
+v2.addEventListener("dblclick", () => { viewer.reset_slice_view(); readout(); invalidate(); });
 v2.addEventListener("pointermove", (e) => {
   if (wl) {
-    const gain = Math.max(1, state.width / 150);
-    setWindow(state.level + (e.clientY - wl.y) * gain * 0.5, state.width + (e.clientX - wl.x) * gain);
-    wl = { x: e.clientX, y: e.clientY };
+    const dx = e.clientX - wl.x, dy = e.clientY - wl.y;
+    wl.x = e.clientX; wl.y = e.clientY;
+    if (wl.pan) {
+      viewer.pan_slice(dx, dy);
+      invalidate();
+    } else {
+      const gain = Math.max(1, state.width / 150);
+      setWindow(state.level + dy * gain * 0.5, state.width + dx * gain);
+    }
     return;
   }
   const r = v2.getBoundingClientRect();
   const p = viewer.probe(e.clientX - r.left, e.clientY - r.top);
-  $("hu").textContent = p.length ? `x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
+  const named = p[4] && state.labels ? `${labelName(p[4])}\n` : "";
+  $("hu").textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
 });
 v2.addEventListener("pointerup", () => { wl = null; });
 v2.addEventListener("pointercancel", () => { wl = null; });
 v2.addEventListener("pointerleave", () => { $("hu").textContent = ""; });
 v2.addEventListener("wheel", (e) => {
   e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const r = v2.getBoundingClientRect();
+    zoomSlice(Math.exp(-e.deltaY * (e.deltaMode ? 30 : 1) * 0.01), e.clientX - r.left, e.clientY - r.top);
+    return;
+  }
   wheel -= e.deltaY * (e.deltaMode ? 30 : 1);
   const steps = Math.trunc(wheel / 50);
   if (steps) { wheel -= steps * 50; setSlice(state.k + steps, true); }
@@ -233,6 +388,10 @@ addEventListener("keydown", (e) => {
   else if (k === " ") setSlice(state.k, !state.pinned);
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
+  else if (k === "m") toggle("labels", !state.labels);
+  else if (k === "+" || k === "=") zoomSlice(1.5);
+  else if (k === "-") zoomSlice(1 / 1.5);
+  else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
   else if (k === "h" || k === "?") toggle("help", !state.help);
   else if ("xyz".includes(k)) setAxis("xyz".indexOf(k));
   else if (k === "r") { viewer.reset_view(); invalidate(); }
@@ -276,7 +435,7 @@ async function fetchBytes(url, onProgress) {
   return out;
 }
 
-async function load(getBytes) {
+async function load(getBytes, scan = {}) {
   const token = ++state.load;
   const live = () => token === state.load;
   $("msg").textContent = "";
@@ -285,6 +444,8 @@ async function load(getBytes) {
     const bytes = await getBytes((f) => live() && progress(0.4 * f));
     if (!live()) return;
     viewer.begin_load(bytes);
+    setLabels(null);
+    setLabelmap([]);
     state.n = 0;
     stage.classList.remove("ready");
     frame(0);
@@ -302,6 +463,19 @@ async function load(getBytes) {
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
     readout();
+    if (scan.lines) {
+      const doc = await fetch(scan.lines).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!live()) return;
+      setLabels(parseLabels(doc, state.dims));
+      invalidate();
+    }
+    if (scan.labelmap) {
+      const map = await fetchBytes(scan.labelmap, () => {}).catch(() => null);
+      if (!live() || !map) return;
+      await yieldNow();
+      setLabelmap(Array.from(viewer.set_labelmap(map)));
+      invalidate();
+    }
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
   } finally {
@@ -316,7 +490,8 @@ const scansUrl = new URL("scans.json", DATA ? DATA.replace(/\/?$/, "/") : locati
 const scans = await fetch(scansUrl).then((r) => (r.ok ? r.json() : [])).catch(() => []);
 for (const s of scans) for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
 $("scan").append(...scans.map((s) => new Option(s.name, s.file)));
-$("scan").addEventListener("change", (e) => { const url = e.target.value; e.target.blur(); load((p) => fetchBytes(url, p)); });
+const loadScan = (s) => load((p) => fetchBytes(s.file, p), s);
+$("scan").addEventListener("change", (e) => { const s = scans.find((s) => s.file === e.target.value); e.target.blur(); if (s) loadScan(s); });
 
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
@@ -330,5 +505,5 @@ addEventListener("drop", (e) => {
 });
 
 layout();
-if (scans.length) load((p) => fetchBytes(scans[0].file, p));
+if (scans.length) loadScan(scans[0]);
 else $("msg").textContent = "drop a .nii or .nii.gz file";

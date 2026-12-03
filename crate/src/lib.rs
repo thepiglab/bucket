@@ -49,6 +49,15 @@ pub struct Viewer {
     canvas: [f32; 2],
     r3: [f32; 4],
     r2: [f32; 4],
+    /// Label polylines as a line list (xyz pairs) in canonical voxel indices.
+    labels: Vec<f32>,
+    /// Label id per voxel on the volume's grid; empty when no label map is loaded.
+    label_ids: Vec<u8>,
+    show_labels: bool,
+    /// Slice view magnification (1 = whole slice fitted) and the image point, in
+    /// screen-oriented 0–1 slice coordinates, shown at the viewport centre.
+    zoom2: f32,
+    centre2: [f32; 2],
 }
 
 #[wasm_bindgen]
@@ -74,6 +83,11 @@ impl Viewer {
             canvas: [1.0, 1.0],
             r3: [0.0; 4],
             r2: [0.0; 4],
+            labels: Vec::new(),
+            label_ids: Vec::new(),
+            show_labels: true,
+            zoom2: 1.0,
+            centre2: [0.5; 2],
         };
         v.set_preset(0)?;
         Ok(v)
@@ -97,6 +111,8 @@ impl Viewer {
 
     /// Start loading a .nii / .nii.gz file. Drive it with `load_step`.
     pub fn begin_load(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
+        self.labels.clear();
+        self.label_ids = Vec::new();
         self.vol = None;
         self.ready = false;
         self.r.free_volume();
@@ -168,6 +184,7 @@ impl Viewer {
     /// the low-index side.
     pub fn set_axis(&mut self, axis: usize) -> bool {
         self.axis = axis.min(2);
+        self.reset_slice_view();
         self.slice = self.centre_slice();
         self.below = self.cam.basis().eye[self.axis] > self.subject().0[self.axis];
         self.below
@@ -195,6 +212,136 @@ impl Viewer {
     pub fn set_window(&mut self, level: f32, width: f32) {
         self.level = level;
         self.width = width.max(1.0);
+    }
+
+    // ---- labels --------------------------------------------------------
+
+    /// Label polylines for the loaded volume: a line list (x, y, z per vertex, two
+    /// vertices per segment) in continuous canonical voxel indices, voxel centres at
+    /// integers. An empty list clears them.
+    pub fn set_labels(&mut self, lines: Vec<f32>) {
+        self.labels = lines;
+        self.labels.truncate(self.labels.len() / 6 * 6);
+    }
+
+    /// Load an integer label map (.nii / .nii.gz, ids 0–255, 0 = background) that lies
+    /// on the loaded volume's grid. Returns the ids present. Blocks while decoding.
+    pub fn set_labelmap(&mut self, bytes: Vec<u8>) -> Result<Vec<u32>, JsValue> {
+        self.clear_labelmap();
+        let Some(vol) = self.vol.as_mut().filter(|_| self.ready) else { return Err(js("no volume loaded")) };
+        let (dims, raw) = Loader::new(bytes).map_err(js)?.decode_all().map_err(js)?;
+        if dims != vol.dims {
+            return Err(js(format!("label map is {dims:?}, volume is {:?}", vol.dims)));
+        }
+        let ids: Vec<u8> = raw.iter().map(|&v| v.clamp(0, 255) as u8).collect();
+        drop(raw);
+
+        // Never skip a block that holds a label, whatever its HU.
+        let [nx, ny, _] = dims;
+        let g = vol.grid_dims;
+        let b = volume::BLOCK;
+        let mut seen = [false; 256];
+        for (i, &id) in ids.iter().enumerate().filter(|(_, &id)| id != 0) {
+            seen[id as usize] = true;
+            let v = [i % nx, i / nx % ny, i / (nx * ny)];
+            let lo = [0, 1, 2].map(|a| v[a].saturating_sub(1) / b);
+            let hi = [0, 1, 2].map(|a| ((v[a] + 1) / b).min(g[a] - 1));
+            for gz in lo[2]..=hi[2] {
+                for gy in lo[1]..=hi[1] {
+                    for gx in lo[0]..=hi[0] {
+                        vol.grid[(gz * g[1] + gy) * g[0] + gx] = 3071;
+                    }
+                }
+            }
+        }
+        self.r.upload_grid(vol).map_err(js)?;
+        self.r.upload_labels(dims, &ids).map_err(js)?;
+        self.label_ids = ids;
+        Ok((1..256u32).filter(|&i| seen[i as usize]).collect())
+    }
+
+    pub fn clear_labelmap(&mut self) {
+        self.label_ids = Vec::new();
+        self.r.free_labels();
+    }
+
+    /// Colours of the label ids: 256 RGBA bytes quadruples, indexed by id.
+    pub fn set_label_colors(&mut self, rgba: Vec<u8>) -> Result<(), JsValue> {
+        if rgba.len() != 1024 {
+            return Err(js("expected 256 RGBA colours"));
+        }
+        self.r.set_label_lut(&rgba).map_err(js)
+    }
+
+    pub fn set_labels_visible(&mut self, on: bool) {
+        self.show_labels = on;
+    }
+
+    /// A voxel-space point in the 3D viewport: [x, y (CSS px), in_slab (0 / 1)], or
+    /// empty when it is behind the camera or nothing is loaded.
+    pub fn project(&self, x: f32, y: f32, z: f32) -> Vec<f32> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
+        let b = self.cam.basis();
+        let p = self.world(vol, [x, y, z]);
+        let d = [p[0] - b.eye[0], p[1] - b.eye[1], p[2] - b.eye[2]];
+        let depth = dot(d, b.fwd);
+        if depth <= 1e-3 {
+            return vec![];
+        }
+        let [_, _, w, h] = self.r3;
+        let t = self.cam.tan_half * depth;
+        let sx = (0.5 + 0.5 * dot(d, b.right) / (t * w / h.max(1.0))) * w;
+        let sy = (0.5 - 0.5 * dot(d, b.up) / t) * h;
+        vec![sx, sy, if self.in_slab([x, y, z]) { 1.0 } else { 0.0 }]
+    }
+
+    /// A voxel-space point in the slice viewport, ignoring its position along the
+    /// slicing axis: [x, y] in CSS px, or empty when nothing is loaded.
+    pub fn slice_point(&self, x: f32, y: f32, z: f32) -> Vec<f32> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
+        let [_, _, w, h] = self.r2;
+        let s = self.slice_scale(vol);
+        let (hx, vx) = plane(self.axis);
+        let p = [x, y, z];
+        let u = (p[hx] + 0.5) / vol.dims[hx] as f32;
+        let v = (p[vx] + 0.5) / vol.dims[vx] as f32;
+        vec![w * ((1.0 - u - self.centre2[0]) / s[0] + 0.5), h * (0.5 - (v - self.centre2[1]) / s[1])]
+    }
+
+    // ---- slice view zoom ------------------------------------------------
+
+    /// Magnify the slice view by `factor`, keeping the image point under the cursor
+    /// (CSS px inside the slice viewport) in place. Returns the new magnification.
+    pub fn zoom_slice(&mut self, factor: f32, x: f32, y: f32) -> f32 {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return self.zoom2 };
+        let [_, _, w, h] = self.r2;
+        let off = [x / w.max(1.0) - 0.5, 0.5 - y / h.max(1.0)];
+        let s0 = self.slice_scale(vol);
+        let under = [0, 1].map(|i| off[i] * s0[i] + self.centre2[i]);
+        self.zoom2 = (self.zoom2 * factor).clamp(1.0, 24.0);
+        let s1 = self.slice_scale(vol);
+        self.centre2 = [0, 1].map(|i| under[i] - off[i] * s1[i]);
+        self.clamp_slice_view();
+        self.zoom2
+    }
+
+    /// Drag the magnified slice by a cursor movement in CSS px.
+    pub fn pan_slice(&mut self, dx: f32, dy: f32) {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return };
+        let [_, _, w, h] = self.r2;
+        let s = self.slice_scale(vol);
+        self.centre2[0] -= dx / w.max(1.0) * s[0];
+        self.centre2[1] += dy / h.max(1.0) * s[1];
+        self.clamp_slice_view();
+    }
+
+    pub fn reset_slice_view(&mut self) {
+        self.zoom2 = 1.0;
+        self.centre2 = [0.5; 2];
+    }
+
+    pub fn slice_zoom(&self) -> f32 {
+        self.zoom2
     }
 
     // ---- camera --------------------------------------------------------
@@ -256,13 +403,13 @@ impl Viewer {
         k.clamp(0.0, n - 1.0) as i32
     }
 
-    /// Voxel under the cursor in the slice viewport: [x, y, z, HU], or empty if outside.
+    /// Voxel under the cursor in the slice viewport: [x, y, z, HU, label id], or empty if outside.
     pub fn probe(&self, x: f32, y: f32) -> Vec<f32> {
         let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
         let [_, _, w, h] = self.r2;
         let s = self.slice_scale(vol);
-        let u = 1.0 - ((x / w - 0.5) * s[0] + 0.5);
-        let v = (0.5 - y / h) * s[1] + 0.5;
+        let u = 1.0 - ((x / w - 0.5) * s[0] + self.centre2[0]);
+        let v = (0.5 - y / h) * s[1] + self.centre2[1];
         if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
             return vec![];
         }
@@ -271,7 +418,8 @@ impl Viewer {
         i[self.axis] = self.slice;
         i[hx] = (u * vol.dims[hx] as f32) as usize;
         i[vx] = (v * vol.dims[vx] as f32) as usize;
-        vec![i[0] as f32, i[1] as f32, i[2] as f32, vol.at(i[0], i[1], i[2]) as f32]
+        let id = self.label_ids.get((i[2] * vol.dims[1] + i[1]) * vol.dims[0] + i[0]).copied().unwrap_or(0);
+        vec![i[0] as f32, i[1] as f32, i[2] as f32, vol.at(i[0], i[1], i[2]) as f32, id as f32]
     }
 
     /// Tips of the R / A / S orientation axes in CSS px inside the 3D viewport.
@@ -319,13 +467,18 @@ impl Viewer {
             scale: if quality == 0 { (1.0 / self.dpr).clamp(0.5, 1.0) } else { 1.0 },
             step_mm: 1.0,
             slice_scale: [1.0; 2],
+            slice_centre: self.centre2,
+            labels_on: self.show_labels && self.r.has_labels(),
             box_back: &[],
             box_front: &[],
             cut: &[],
+            label_out: &[],
+            label_in: &[],
             triad: &[],
             basis: b,
         };
         let (mut back, mut front, mut cut, mut triad) = (vec![], vec![], vec![], vec![]);
+        let (mut lab_out, mut lab_in) = (vec![], vec![]);
 
         if let Some(vol) = self.vol.as_ref().filter(|_| self.ready) {
             let b = &frame.basis;
@@ -389,18 +542,42 @@ impl Viewer {
                 triad.extend_from_slice(&ndc(c[0], c[1]));
                 triad.extend_from_slice(&ndc(c[0] + TRIAD_LEN * dot(e, b.right), c[1] - TRIAD_LEN * dot(e, b.up)));
             }
+            if self.show_labels {
+                for seg in self.labels.chunks_exact(6) {
+                    let (p0, p1) = ([seg[0], seg[1], seg[2]], [seg[3], seg[4], seg[5]]);
+                    let mid = scale(add(p0, p1), 0.5);
+                    let dst = if self.in_slab(mid) { &mut lab_in } else { &mut lab_out };
+                    dst.extend_from_slice(&self.world(vol, p0));
+                    dst.extend_from_slice(&self.world(vol, p1));
+                }
+            }
             frame.vol = Some(vol);
         }
 
         frame.box_back = &back;
         frame.box_front = &front;
         frame.cut = &cut;
+        frame.label_out = &lab_out;
+        frame.label_in = &lab_in;
         frame.triad = &triad;
         self.r.draw(&frame);
     }
 }
 
 impl Viewer {
+    /// Voxel index (centres at integers) to world mm, origin at the volume centre.
+    fn world(&self, vol: &Volume, p: V3) -> V3 {
+        let size = vol.size();
+        [0, 1, 2].map(|a| (p[a] + 0.5) * vol.spacing[a] - 0.5 * size[a])
+    }
+
+    /// Whether a voxel-space point lies in the half of the volume the 3D view shows.
+    fn in_slab(&self, p: V3) -> bool {
+        let c = p[self.axis];
+        let k = self.slice as f32;
+        if self.below { c <= k + 0.5 } else { c >= k - 0.5 }
+    }
+
     /// Centre (world mm) and bounding radius of the non-air content.
     fn subject(&self) -> (V3, f32) {
         self.vol.as_ref().map_or(([0.0; 3], 150.0), |v| {
@@ -417,8 +594,21 @@ impl Viewer {
         let [_, _, w, h] = self.r2;
         let size = vol.size();
         let (hx, vx) = plane(self.axis);
-        let px_per_mm = (w / size[hx]).min(h / size[vx]) * SLICE_FIT;
+        let px_per_mm = (w / size[hx]).min(h / size[vx]) * SLICE_FIT * self.zoom2;
         [w / (size[hx] * px_per_mm), h / (size[vx] * px_per_mm)]
+    }
+
+    /// Keep the magnified slice in view: the middle of the viewport never leaves
+    /// the image, so it cannot be dragged out of sight. Looser than pinning the
+    /// image edges, which would pull the point under the cursor away mid-zoom.
+    fn clamp_slice_view(&mut self) {
+        if self.zoom2 <= 1.0 {
+            self.centre2 = [0.5; 2];
+            return;
+        }
+        for c in &mut self.centre2 {
+            *c = c.clamp(0.0, 1.0);
+        }
     }
 
     /// Slice through the middle of the subject along the current axis.

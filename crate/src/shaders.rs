@@ -16,7 +16,11 @@ void main() { o = texture(uTex, vUV); }"#;
 pub const LINE_VS: &str = r#"#version 300 es
 layout(location = 0) in vec3 aPos;
 uniform mat4 uMVP;
-void main() { gl_Position = uMVP * vec4(aPos, 1.0); }"#;
+uniform vec2 uOffset;   // NDC shift, used to thicken lines
+void main() {
+  gl_Position = uMVP * vec4(aPos, 1.0);
+  gl_Position.xy += uOffset * gl_Position.w;
+}"#;
 
 pub const LINE_FS: &str = r#"#version 300 es
 precision mediump float;
@@ -31,15 +35,27 @@ precision highp sampler3D;
 in vec2 vUV;
 out vec4 o;
 uniform sampler3D uVol;
-uniform vec2 uScale;
+uniform vec2 uScale, uCentre;
 uniform vec3 uOrigin, uU, uV;
 uniform vec2 uWin;
 uniform vec3 uBg;
+uniform sampler3D uLab;     // label ids / 255
+uniform sampler2D uLabLUT;  // colour per id
+uniform float uLabOn;
 void main() {
-  vec2 q = (vUV - 0.5) * uScale + 0.5;
+  vec2 q = (vUV - 0.5) * uScale + uCentre;
   if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) { o = vec4(uBg, 1.0); return; }
-  float h = texture(uVol, uOrigin + q.x * uU + q.y * uV).r;
-  o = vec4(vec3(clamp((h - uWin.x) * uWin.y, 0.0, 1.0)), 1.0);
+  vec3 p = uOrigin + q.x * uU + q.y * uV;
+  float h = texture(uVol, p).r;
+  vec3 c = vec3(clamp((h - uWin.x) * uWin.y, 0.0, 1.0));
+  if (uLabOn > 0.5) {
+    int id = int(texture(uLab, p).r * 255.0 + 0.5);
+    if (id > 0) {
+      vec4 lc = texelFetch(uLabLUT, ivec2(id, 0), 0);
+      c = mix(c, lc.rgb, 0.5 * lc.a);
+    }
+  }
+  o = vec4(c, 1.0);
 }"#;
 
 /// Single-pass ray marcher over the slab [uLo, uHi] in texture space.
@@ -64,6 +80,9 @@ uniform float uTFMin;
 uniform vec2 uWin;         // lo, 1/width
 uniform int uMode;
 uniform float uCap;
+uniform sampler3D uLab;     // label ids / 255
+uniform sampler2D uLabLUT;  // colour per id
+uniform float uLabOn;
 
 const float CAP_MIN = -350.0;
 const vec2 MIP_WIN = vec2(100.0, 1.0 / 1800.0);
@@ -71,6 +90,13 @@ const float BLOCK = 8.0;
 const int MAX_STEPS = 4096;
 
 float hu(vec3 p) { return texture(uVol, p).r; }
+
+// Colour of the label at p; alpha 0 where there is none.
+vec4 label(vec3 p) {
+  if (uLabOn < 0.5) return vec4(0.0);
+  int id = int(texture(uLab, p).r * 255.0 + 0.5);
+  return id > 0 ? texelFetch(uLabLUT, ivec2(id, 0), 0) : vec4(0.0);
+}
 
 // Distance (mm) to leave the skip-grid cell containing p.
 float cellExit(vec3 p, vec3 cell, vec3 cs, vec3 inv) {
@@ -94,9 +120,11 @@ void main() {
 
   // Where the ray enters through a face that cuts tissue, show the raw slice.
   if (uCap > 0.5 && uMode == 0 && tn > 0.0) {
-    float h = hu(clamp(ro + rt * tn, uLo, uHi));
+    vec3 pc = clamp(ro + rt * tn, uLo, uHi);
+    float h = hu(pc);
     if (h > CAP_MIN) {
-      o = vec4(vec3(clamp((h - uWin.x) * uWin.y, 0.0, 1.0)), 1.0);
+      vec4 lc = label(pc);
+      o = vec4(mix(vec3(clamp((h - uWin.x) * uWin.y, 0.0, 1.0)), lc.rgb, 0.5 * lc.a), 1.0);
       return;
     }
   }
@@ -109,6 +137,7 @@ void main() {
 
   if (uMode == 1) {
     float m = -1024.0;
+    vec4 lab = vec4(0.0);
     for (int i = 0; i < MAX_STEPS; i++) {
       if (t >= tf) break;
       vec3 p = ro + rt * t;
@@ -118,9 +147,12 @@ void main() {
         continue;
       }
       m = max(m, hu(p));
+      if (lab.a == 0.0) lab = label(p);
       t += uStep;
     }
-    o = vec4(clamp((m - MIP_WIN.x) * MIP_WIN.y, 0.0, 1.0));
+    float v = clamp((m - MIP_WIN.x) * MIP_WIN.y, 0.0, 1.0);
+    float a = max(v, 0.7 * lab.a);
+    o = vec4(mix(vec3(v), lab.rgb * a, 0.7 * lab.a), a);
     return;
   }
 
@@ -138,6 +170,11 @@ void main() {
       continue;
     }
     vec4 c = texture(uTF, vec2((hu(p) + 1024.0) / 4096.0, 0.5));
+    vec4 lc = label(p);
+    if (lc.a > 0.0) {
+      c.rgb = mix(c.rgb, lc.rgb, 0.8);
+      c.a = max(c.a, 0.45);
+    }
     if (c.a > 0.002) {
       vec3 g = vec3(
         hu(p + vec3(dv.x, 0.0, 0.0)) - hu(p - vec3(dv.x, 0.0, 0.0)),

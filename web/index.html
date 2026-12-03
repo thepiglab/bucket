@@ -23,6 +23,9 @@
   <span class="seg" id="cap" title="key C">cap
     <button data-v="1" class="on">on</button><button data-v="0">off</button>
   </span>
+  <span class="seg" id="labels" title="key M · anatomical labels">labels
+    <button data-v="1" class="on">on</button><button data-v="0">off</button>
+  </span>
   <span class="seg" id="help" title="key H">help
     <button data-v="1" class="on">on</button><button data-v="0">off</button>
   </span>
@@ -42,6 +45,7 @@
       <dt>Z Y X</dt><dd>slice axis</dd>
       <dt>F</dt><dd>flip shown side</dd>
       <dt>C</dt><dd>slice cap</dd>
+      <dt>M</dt><dd>anatomical labels</dd>
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
       <dt>drop file</dt><dd>open .nii / .nii.gz</dd>
@@ -57,12 +61,16 @@
     <span class="o t">A</span><span class="o b">P</span><span class="o l">R</span><span class="o r">L</span>
     <dl class="help">
       <dt>wheel</dt><dd>step slice</dd>
+      <dt>ctrl wheel / pinch</dt><dd>zoom</dd>
+      <dt>shift drag</dt><dd>pan when zoomed</dd>
+      <dt>double-click</dt><dd>reset zoom</dd>
       <dt>drag</dt><dd>window / level</dd>
       <dt>hover</dt><dd>read HU</dd>
     </dl>
     <output class="c tl" id="pos"></output>
     <output class="c bl" id="wl"></output>
     <output class="c br" id="hu"></output>
+    <ul class="c tr" id="legend"></ul>
   </section>
   <div id="progress"></div>
   <div id="msg"></div>

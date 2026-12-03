@@ -238,6 +238,12 @@ impl Loader {
         Ok(self.k >= self.nz)
     }
 
+    /// Decode the whole file in one go: (dims, voxels) in canonical RAS+ order.
+    pub fn decode_all(mut self) -> Result<([usize; 3], Vec<i16>), String> {
+        while !self.step()? {}
+        Ok((self.out_dims, self.data))
+    }
+
     pub fn finish(self) -> Volume {
         Volume::new(self.out_dims, self.spacing, self.data)
     }
