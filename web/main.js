@@ -3,7 +3,6 @@ import init, { Viewer } from "./pkg/ctview.js";
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"), canvas = $("gl"), v3 = $("v3"), v2 = $("v2");
 const ruler = $("ruler"), mark = $("mark"), fill = $("fill");
-const axes = [...v3.querySelectorAll(".ax")];
 
 // 2D window presets: [level, width] in HU.
 const WINDOWS = {
@@ -28,7 +27,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  pinned: false, below: true, cap: true, help: true, labels: true,
+  scrub: false, below: true, cap: true, help: true, labels: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -39,13 +38,101 @@ let raf = 0, settle = 0;
 
 function frame(quality) {
   viewer.render(quality);
-  const tips = state.n ? viewer.axis_tips() : [];
-  axes.forEach((el, i) => {
-    el.style.visibility = tips.length ? "visible" : "hidden";
-    el.style.transform = `translate(${tips[2 * i]}px, ${tips[2 * i + 1]}px) translate(-50%, -50%)`;
-  });
+  placeCube();
   placeLabels();
 }
+
+// ---- view cube ----
+// A CAD-style orientation cube with anatomical faces. Each face is a DOM quad given a
+// matrix3d from the camera basis; clicking one orbits to look at that side of the patient.
+// Face: [name, outward normal, text right, text down (patient RAS), yaw, pitch].
+
+const CUBE_C = 60, CUBE_H = 24, H = Math.PI / 2;
+const FACES = [
+  ["Anterior", [0, 1, 0], [-1, 0, 0], [0, 0, -1], H, 0],
+  ["Posterior", [0, -1, 0], [1, 0, 0], [0, 0, -1], -H, 0],
+  ["Right", [1, 0, 0], [0, 1, 0], [0, 0, -1], 0, 0],
+  ["Left", [-1, 0, 0], [0, -1, 0], [0, 0, -1], Math.PI, 0],
+  ["Superior", [0, 0, 1], [1, 0, 0], [0, -1, 0], -H, 1.55],
+  ["Inferior", [0, 0, -1], [-1, 0, 0], [0, -1, 0], H, -1.55],
+];
+const cube = $("cube");
+const cubeLines = [...cube.querySelectorAll("line")], cubeTips = [...cube.querySelectorAll(".ax")];
+const faces = FACES.map(([name], i) => {
+  const el = document.createElement("div");
+  el.className = "face";
+  el.textContent = name;
+  el.dataset.i = i;
+  cube.querySelector("svg").after(el);
+  return el;
+});
+
+function placeCube() {
+  const v = viewer.view();
+  const dot = (p, o) => p[0] * v[o] + p[1] * v[o + 1] + p[2] * v[o + 2];
+  const cam = (p) => [dot(p, 2), -dot(p, 5), -dot(p, 8)]; // patient -> CSS x right, y down, z toward the eye
+  FACES.forEach(([, n, right, down], i) => {
+    const a = cam(right), b = cam(down), c = cam(n);
+    faces[i].style.transform =
+      `matrix3d(${a},0,${b},0,${c},0,${c.map((x) => x * CUBE_H)},1)`;
+  });
+  // R / A / S axes from the left-posterior-inferior corner, drawn over the cube when that corner is nearest.
+  const o = cam([-CUBE_H, -CUBE_H, -CUBE_H]);
+  cube.classList.toggle("near", o[2] > 0);
+  for (let i = 0; i < 3; i++) {
+    const e = [0, 0, 0];
+    e[i] = 1;
+    const d = cam(e), l = CUBE_H * 2.7;
+    const set = (k, val) => cubeLines[i].setAttribute(k, val);
+    set("x1", CUBE_C + o[0]); set("y1", CUBE_C + o[1]);
+    set("x2", CUBE_C + o[0] + d[0] * l); set("y2", CUBE_C + o[1] + d[1] * l);
+    cubeTips[i].style.transform =
+      `translate(${CUBE_C + o[0] + d[0] * (l + 7)}px, ${CUBE_C + o[1] + d[1] * (l + 7)}px) translate(-50%, -50%)`;
+  }
+}
+
+let viewAnim = 0;
+function goView(yaw, pitch) {
+  const [y0, p0] = viewer.view();
+  const dy = ((((yaw - y0 + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  const dp = Math.max(-1.55, Math.min(1.55, pitch)) - p0, t0 = performance.now();
+  cancelAnimationFrame(viewAnim);
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / 260), e = 1 - (1 - t) ** 3;
+    viewer.set_view(y0 + dy * e, p0 + dp * e);
+    invalidate();
+    if (t < 1) viewAnim = requestAnimationFrame(step);
+  };
+  viewAnim = requestAnimationFrame(step);
+}
+
+let cubeDrag = null;
+cube.addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  if (e.button !== 0) return;
+  cube.setPointerCapture(e.pointerId);
+  cubeDrag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, target: e.target };
+});
+cube.addEventListener("pointermove", (e) => {
+  e.stopPropagation();
+  if (cubeDrag && !(e.buttons & 1)) cubeDrag = null; // button already released: let go
+  if (!cubeDrag) return;
+  const dx = e.clientX - cubeDrag.x, dy = e.clientY - cubeDrag.y;
+  cubeDrag.x = e.clientX; cubeDrag.y = e.clientY;
+  cubeDrag.moved ||= Math.hypot(e.clientX - cubeDrag.x0, e.clientY - cubeDrag.y0) > CLICK_PX;
+  if (cubeDrag.moved) { cancelAnimationFrame(viewAnim); viewer.orbit(dx * 1.5, dy * 1.5); invalidate(); }
+});
+cube.addEventListener("pointerup", (e) => {
+  e.stopPropagation();
+  const t = cubeDrag && !cubeDrag.moved ? cubeDrag.target : null;
+  cubeDrag = null;
+  if (!t) return;
+  const [yaw, pitch] = viewer.view(), q = Math.PI / 12;
+  if (t.classList.contains("face")) goView(FACES[t.dataset.i][4], FACES[t.dataset.i][5]);
+  else if (t.dataset.d) goView(yaw + ({ l: -q, r: q }[t.dataset.d] || 0), pitch + ({ u: q, d: -q }[t.dataset.d] || 0));
+});
+for (const type of ["pointercancel", "lostpointercapture"]) cube.addEventListener(type, () => { cubeDrag = null; });
+for (const type of ["dblclick", "click", "contextmenu"]) cube.addEventListener(type, (e) => e.stopPropagation());
 
 // ---- anatomical labels ----
 // Two layers per scan, both optional: an integer label map on the scan's grid (regions,
@@ -204,14 +291,14 @@ function readout() {
   if (!state.n) return;
   const y = sliceY(state.k), h = ruler.clientHeight;
   mark.style.top = `${y}px`;
-  mark.classList.toggle("pinned", state.pinned);
+  mark.classList.toggle("pinned", !state.scrub);
   mark.lastElementChild.textContent = state.k + 1;
   fill.style.top = `${state.below ? y : PAD}px`;
   fill.style.bottom = `${state.below ? PAD : h - y}px`;
   const per = rulerSpan() / state.n;
   const step = [1, 5, 10, 50, 100, 500].find((s) => s * per >= 7) ?? 500;
   $("track").style.setProperty("--tick", `${step * per}px`);
-  v3.classList.toggle("pinned", state.pinned);
+  v3.classList.toggle("pinned", !state.scrub);
   $("pos").textContent = `${state.k + 1} / ${state.n}\n${"xyz"[state.axis]} ${((state.k + 0.5) * state.spacing[state.axis]).toFixed(1)} mm`;
   const zoom = viewer.slice_zoom();
   $("wl").textContent = `${zoom > 1.005 ? `× ${zoom.toFixed(1)}\n` : ""}L ${Math.round(state.level)}  W ${Math.round(state.width)}`;
@@ -220,7 +307,7 @@ function readout() {
 function setSlice(k, pin) {
   if (!state.n) return;
   k = Math.max(0, Math.min(state.n - 1, Math.round(k)));
-  if (pin !== undefined) state.pinned = pin;
+  if (pin && state.scrub) toggle("scrub", false);
   if (k !== state.k) {
     state.k = k;
     viewer.set_slice(k);
@@ -254,6 +341,7 @@ function setAxis(axis) {
 
 // Header on/off switches; each element id doubles as the state key.
 const switches = {
+  scrub: () => {},
   below: (v) => viewer.set_below(v),
   cap: (v) => viewer.set_cap(v),
   labels: (v) => { viewer.set_labels_visible(v); $("legend").hidden = !v; },
@@ -271,35 +359,40 @@ function toggle(key, value) {
   invalidate();
 }
 
-// ---- 3D view: hover scrubs, click pins, drag orbits, wheel zooms ----
+// ---- 3D view: drag orbits, wheel zooms. The slice only follows the cursor in scrub mode
+// (space or the header switch); a click there locks it again. A plain click does nothing. ----
+
+const CLICK_PX = 5; // a press that travels less than this is a click, not a drag
 
 let drag = null;
 v3.addEventListener("pointerdown", (e) => {
   v3.setPointerCapture(e.pointerId);
-  drag = { x: e.clientX, y: e.clientY, moved: 0, pan: e.button !== 0 || e.shiftKey };
+  drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, pan: e.button !== 0 || e.shiftKey };
 });
 v3.addEventListener("pointermove", (e) => {
+  if (drag && !e.buttons) endDrag(e); // button already released: let go
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
-    drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (drag.moved > 3) {
+    drag.moved ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
+    if (drag.moved) {
       v3.classList.add("drag");
       drag.pan ? viewer.pan(dx, dy) : viewer.orbit(dx, dy);
       invalidate();
     }
-  } else if (!state.pinned && e.pointerType === "mouse") {
+  } else if (state.scrub && e.pointerType === "mouse") {
     const r = v3.getBoundingClientRect();
     setSlice(viewer.pick_slice(e.clientX - r.left, e.clientY - r.top));
   }
 });
 const endDrag = (e) => {
-  if (drag && drag.moved <= 3 && e.type === "pointerup" && e.button === 0) setSlice(state.k, !state.pinned);
+  if (drag && !drag.moved && e.type === "pointerup" && e.button === 0 && state.scrub) toggle("scrub", false);
   drag = null;
   v3.classList.remove("drag");
 };
 v3.addEventListener("pointerup", endDrag);
 v3.addEventListener("pointercancel", endDrag);
+v3.addEventListener("lostpointercapture", endDrag);
 v3.addEventListener("contextmenu", (e) => e.preventDefault());
 v3.addEventListener("dblclick", () => { viewer.reset_view(); invalidate(); });
 v3.addEventListener("wheel", (e) => {
@@ -335,6 +428,7 @@ v2.addEventListener("pointerdown", (e) => {
 v2.addEventListener("contextmenu", (e) => e.preventDefault());
 v2.addEventListener("dblclick", () => { viewer.reset_slice_view(); readout(); invalidate(); });
 v2.addEventListener("pointermove", (e) => {
+  if (wl && !e.buttons) wl = null; // button already released: let go
   if (wl) {
     const dx = e.clientX - wl.x, dy = e.clientY - wl.y;
     wl.x = e.clientX; wl.y = e.clientY;
@@ -381,11 +475,17 @@ for (const key of Object.keys(switches)) {
 try { toggle("help", localStorage.getItem("ct.help") !== "0"); } catch { toggle("help", true); }
 $("axis").addEventListener("click", (e) => e.target.dataset.v && setAxis(+e.target.dataset.v));
 
+// Header buttons never keep keyboard focus: a focused button would also be "clicked" by
+// the next space / enter, on top of that key's own shortcut (space = scrub).
+document.querySelector("header").addEventListener("mousedown", (e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); });
+document.querySelector("header").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+addEventListener("keyup", (e) => { if (e.key === " " && e.target.tagName !== "SELECT") e.preventDefault(); });
+
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
   if (k === "arrowup" || k === "arrowdown") setSlice(state.k + (k === "arrowup" ? 1 : -1) * (e.shiftKey ? 10 : 1), true);
-  else if (k === " ") setSlice(state.k, !state.pinned);
+  else if (k === " ") toggle("scrub", !state.scrub);
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") toggle("labels", !state.labels);
@@ -458,7 +558,6 @@ async function load(getBytes, scan = {}) {
     const i = viewer.info();
     state.dims = [i[0], i[1], i[2]];
     state.spacing = [i[3], i[4], i[5]];
-    state.pinned = false;
     setAxis(state.axis);
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");

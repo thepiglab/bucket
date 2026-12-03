@@ -15,7 +15,6 @@ use web_sys::{
 pub const BG: [f32; 3] = [0.043, 0.043, 0.047];
 const BOX_COLOR: [f32; 4] = [0.20, 0.20, 0.21, 1.0];
 const CUT_COLOR: [f32; 4] = [0.95, 0.70, 0.18, 1.0];
-const AXIS_COLOR: [f32; 4] = [0.62, 0.62, 0.62, 1.0];
 /// Anatomical label polylines: inside the shown slab, and the part cut away.
 const LABEL_COLOR: [f32; 4] = [0.25, 0.92, 0.85, 1.0];
 const LABEL_DIM: [f32; 4] = [0.13, 0.42, 0.40, 1.0];
@@ -106,8 +105,6 @@ pub struct Frame<'a> {
     /// Label polylines as world-space line lists: outside / inside the shown slab.
     pub label_out: &'a [f32],
     pub label_in: &'a [f32],
-    /// NDC-space line list.
-    pub triad: &'a [f32],
 }
 
 pub struct Renderer {
@@ -419,7 +416,7 @@ impl Renderer {
             gl.scissor(x3, y3, w3, h3);
 
             self.verts.clear();
-            for part in [f.box_back, f.box_front, f.cut, f.label_out, f.label_in, f.triad] {
+            for part in [f.box_back, f.box_front, f.cut, f.label_out, f.label_in] {
                 self.verts.extend_from_slice(part);
             }
             gl.bind_vertex_array(Some(&self.line_vao));
@@ -451,8 +448,6 @@ impl Renderer {
             let px = [2.0 / w3 as f32, 2.0 / h3 as f32];
             self.thick_lines(&mut first, f.label_out, LABEL_DIM, px);
             self.thick_lines(&mut first, f.label_in, LABEL_COLOR, px);
-            self.line_prog.m4(&gl, "uMVP", &crate::math::IDENTITY);
-            self.lines(&mut first, f.triad, AXIS_COLOR);
         }
 
         // Slice viewport.

@@ -20,6 +20,9 @@
   <span class="seg" id="below" title="key F">show
     <button data-v="1" class="on">inferior</button><button data-v="0">superior</button>
   </span>
+  <span class="seg" id="scrub" title="key space · slice follows the cursor in the 3D view">scrub
+    <button data-v="1">on</button><button data-v="0" class="on">off</button>
+  </span>
   <span class="seg" id="cap" title="key C">cap
     <button data-v="1" class="on">on</button><button data-v="0">off</button>
   </span>
@@ -34,10 +37,15 @@
 <main id="stage">
   <canvas id="gl"></canvas>
   <section id="v3">
-    <span class="ax">R</span><span class="ax">A</span><span class="ax">S</span>
+    <div id="cube" title="click a face to snap the view · drag to orbit">
+      <svg viewBox="0 0 120 120"><line class="x"/><line class="y"/><line class="z"/></svg>
+      <span class="ax x">R</span><span class="ax y">A</span><span class="ax z">S</span>
+      <button class="nudge" data-d="l" title="rotate left">◂</button><button class="nudge" data-d="r" title="rotate right">▸</button>
+      <button class="nudge" data-d="u" title="rotate up">▴</button><button class="nudge" data-d="d" title="rotate down">▾</button>
+    </div>
     <dl class="help">
-      <dt>move</dt><dd>scrub slice</dd>
-      <dt>click</dt><dd>pin / unpin slice</dd>
+      <dt>space</dt><dd>scrub slice with the cursor</dd>
+      <dt>click</dt><dd>lock slice when scrubbing</dd>
       <dt>drag</dt><dd>orbit</dd>
       <dt>shift drag</dt><dd>pan</dd>
       <dt>wheel</dt><dd>zoom</dd>
@@ -48,10 +56,11 @@
       <dt>M</dt><dd>anatomical labels</dd>
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
+      <dt>cube</dt><dd>click a face to snap the view</dd>
       <dt>drop file</dt><dd>open .nii / .nii.gz</dd>
     </dl>
   </section>
-  <div id="ruler" title="drag · ↑↓ · click the 3D view to pin">
+  <div id="ruler" title="drag · ↑↓ · space to scrub in the 3D view">
     <b id="end-hi"></b><b id="end-lo"></b>
     <div id="track"></div>
     <div id="fill"></div>

@@ -16,8 +16,6 @@ use web_sys::HtmlCanvasElement;
 const SLICE_FIT: f32 = 0.94;
 /// Per-call time budget for incremental loading, ms.
 const BUDGET_MS: f64 = 12.0;
-const TRIAD_INSET: f32 = 38.0;
-const TRIAD_LEN: f32 = 20.0;
 
 /// In-plane (horizontal, vertical) volume axes of the slice view for a slicing axis:
 /// sagittal → (y, z), coronal → (x, z), axial → (x, y).
@@ -422,19 +420,20 @@ impl Viewer {
         vec![i[0] as f32, i[1] as f32, i[2] as f32, vol.at(i[0], i[1], i[2]) as f32, id as f32]
     }
 
-    /// Tips of the R / A / S orientation axes in CSS px inside the 3D viewport.
-    pub fn axis_tips(&self) -> Vec<f32> {
+    /// Camera orientation for the view cube: [yaw, pitch, right(3), up(3), fwd(3)] in patient RAS axes.
+    pub fn view(&self) -> Vec<f32> {
         let b = self.cam.basis();
-        let c = [TRIAD_INSET, self.r3[3] - TRIAD_INSET];
-        let l = TRIAD_LEN + 9.0;
-        let mut out = Vec::with_capacity(6);
-        for a in 0..3 {
-            let mut e = [0.0; 3];
-            e[a] = 1.0;
-            out.push(c[0] + l * dot(e, b.right));
-            out.push(c[1] - l * dot(e, b.up));
+        let mut out = vec![self.cam.yaw, self.cam.pitch];
+        for v in [b.right, b.up, b.fwd] {
+            out.extend_from_slice(&v);
         }
         out
+    }
+
+    /// Orbit to an absolute direction (radians); pitch is clamped like `orbit`.
+    pub fn set_view(&mut self, yaw: f32, pitch: f32) {
+        self.cam.yaw = yaw;
+        self.cam.pitch = pitch.clamp(-1.55, 1.55);
     }
 
     // ---- drawing -------------------------------------------------------
@@ -474,10 +473,9 @@ impl Viewer {
             cut: &[],
             label_out: &[],
             label_in: &[],
-            triad: &[],
             basis: b,
         };
-        let (mut back, mut front, mut cut, mut triad) = (vec![], vec![], vec![], vec![]);
+        let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
         let (mut lab_out, mut lab_in) = (vec![], vec![]);
 
         if let Some(vol) = self.vol.as_ref().filter(|_| self.ready) {
@@ -534,14 +532,6 @@ impl Viewer {
                 }
             }
 
-            let ndc = |x: f32, y: f32| [2.0 * x / w3 - 1.0, 1.0 - 2.0 * y / h3, 0.0];
-            let c = [TRIAD_INSET, h3 - TRIAD_INSET];
-            for a in 0..3 {
-                let mut e: V3 = [0.0; 3];
-                e[a] = 1.0;
-                triad.extend_from_slice(&ndc(c[0], c[1]));
-                triad.extend_from_slice(&ndc(c[0] + TRIAD_LEN * dot(e, b.right), c[1] - TRIAD_LEN * dot(e, b.up)));
-            }
             if self.show_labels {
                 for seg in self.labels.chunks_exact(6) {
                     let (p0, p1) = ([seg[0], seg[1], seg[2]], [seg[3], seg[4], seg[5]]);
@@ -559,7 +549,6 @@ impl Viewer {
         frame.cut = &cut;
         frame.label_out = &lab_out;
         frame.label_in = &lab_in;
-        frame.triad = &triad;
         self.r.draw(&frame);
     }
 }

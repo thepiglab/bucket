@@ -111,7 +111,35 @@ header > * { flex: none; }
 #mark.pinned i { background: var(--accent); }
 
 .ax, .o, .c { position: absolute; pointer-events: none; line-height: 1; }
-.ax { left: 0; top: 0; color: #9a9a9e; visibility: hidden; }
+
+/* view cube: faces are DOM quads placed with the camera's basis each frame */
+#cube { position: absolute; left: 8px; bottom: 8px; width: 120px; height: 120px; cursor: grab; --x: #e0645c; --y: #62b96a; --z: #5f8ff0; }
+#stage:not(.ready) #cube { visibility: hidden; }
+#cube svg { position: absolute; inset: 0; }
+#cube.near svg, #cube.near .ax { z-index: 1; }
+#cube line { stroke-width: 1.25; stroke-linecap: round; }
+#cube .x { stroke: var(--x); color: var(--x); }
+#cube .y { stroke: var(--y); color: var(--y); }
+#cube .z { stroke: var(--z); color: var(--z); }
+.ax { left: 0; top: 0; }
+.face {
+  position: absolute; left: 36px; top: 36px; width: 48px; height: 48px;
+  display: grid; place-items: center;
+  background: #161618; border: 1px solid #4a4a4e; color: #b4b4b8;
+  font-size: 8px; letter-spacing: 0.02em;
+  backface-visibility: hidden; pointer-events: auto; cursor: pointer;
+}
+.face:hover { background: #2a2416; border-color: var(--accent); color: var(--accent); }
+.nudge {
+  position: absolute; width: 16px; height: 16px; padding: 0; border: 0; background: none;
+  color: var(--dim); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;
+  pointer-events: auto; opacity: 0.45;
+}
+.nudge:hover { color: var(--accent); opacity: 1; }
+.nudge[data-d="l"] { left: 0; top: 52px; }
+.nudge[data-d="r"] { right: 0; top: 52px; }
+.nudge[data-d="u"] { top: 0; left: 52px; }
+.nudge[data-d="d"] { bottom: 0; left: 52px; }
 .o.t { top: 10px; left: 50%; transform: translateX(-50%); }
 .o.b { bottom: 10px; left: 50%; transform: translateX(-50%); }
 .o.l { left: 12px; top: 50%; transform: translateY(-50%); }
