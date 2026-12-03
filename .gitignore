@@ -6,3 +6,5 @@ web/data/*
 !web/data/sub-stroke*_ses-01_ncct.nii.gz
 __pycache__/
 .DS_Store
+/data/
+/logs/

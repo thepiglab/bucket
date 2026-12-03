@@ -309,7 +309,12 @@ async function load(getBytes) {
   }
 }
 
-const scans = await fetch("scans.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+// ?data=<url>: list scans from another server's scans.json (tools/serve_data.py, usually
+// through an SSH tunnel). Paths in a scans.json resolve against the file they came from.
+const DATA = new URLSearchParams(location.search).get("data");
+const scansUrl = new URL("scans.json", DATA ? DATA.replace(/\/?$/, "/") : location.href).href;
+const scans = await fetch(scansUrl).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+for (const s of scans) for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
 $("scan").append(...scans.map((s) => new Option(s.name, s.file)));
 $("scan").addEventListener("change", (e) => { const url = e.target.value; e.target.blur(); load((p) => fetchBytes(url, p)); });
 

@@ -109,7 +109,12 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### More scans
 
-`tools/fetch_isles.py` pulls single subjects out of the 99 GB archive with HTTP range requests:
+| tool | gets | into |
+|---|---|---|
+| `tools/fetch_isles.py` | a few subjects, quickly | `web/data/` |
+| `tools/isles24_download.py` | the whole training set (2,982 files, 103 GB) | `data/isles24/` |
+
+`fetch_isles.py` reads single files out of the 99 GB archive with HTTP range requests:
 
 ```
 train.7z (99 GB, 26 solid LZMA2 blocks)
@@ -128,6 +133,115 @@ python3 tools/fetch_isles.py 188 189          # → web/data/
 
 Then add the files to `web/scans.json`.
 
+### Full dataset
+
+`isles24_download.py` streams each block straight into a BIDS folder; the archive is never stored.
+
+```
+           Zenodo  (~3 MB/s per connection, 133 requests/min per IP)
+   ┌──────────────┬──────────────┬─────┬──────────────┐
+   │ range req 1  │ range req 2  │ ... │ range req 16 │   one block (~4 GB),
+   └──────┬───────┴──────┬───────┴─────┴──────┬───────┘   --conns 16
+          └──────────────┴─────────┬──────────┘
+                                   ▼
+                     spool file on local disk
+                                   │ walk LZMA2 chunk headers
+                                   ▼
+   ┌──────────┬──────────┬──────────┬─────┬──────────┐
+   │ 64 MiB   │ 64 MiB   │ 64 MiB   │ ... │ 64 MiB   │   7-Zip resets the dictionary
+   └────┬─────┴────┬─────┴────┬─────┴─────┴────┬─────┘   every 64 MiB, so each piece
+        ▼          ▼          ▼                ▼          decodes on its own core
+     decode     decode     decode           decode
+        └──────────┴────┬─────┴────────────────┘
+                        ▼ pwrite at each file's offset
+              CRC32 check against the 7z header ─► rename
+                        ▼
+          data/isles24/train/{raw_data,derivatives,phenotype}/...
+```
+
+| flag | default | what |
+|---|---|---|
+| `--plan` | | list blocks, sizes, which are done |
+| `--blocks` | `0-25` | blocks to fetch, e.g. `3` or `0-5,9` |
+| `--conns` | `16` | range requests per block |
+| `--workers` | all CPUs | decode / check threads |
+| `--tmp` | `$TMPDIR` | spool folder (fast local disk) |
+| `--verify` | | re-check finished blocks |
+| `--gzip-check` | off | also inflate every `.gz` (slower; CRC32 already covers it) |
+
+Throughput is per connection, so run blocks in parallel. On a Slurm cluster, one array
+task per block (finished blocks are skipped, so resubmitting resumes):
+
+```sh
+mkdir -p logs
+sbatch -A <account> --qos=<qos> --array=0-25%8 tools/slurm/isles24_download.sbatch
+python3 tools/isles24_download.py --plan      # progress
+```
+
+Measured on a Slurm cluster (8 CPUs per task):
+
+| setup | result |
+|---|---|
+| 1 connection | ~3 MB/s |
+| 64 connections from one node | 176 MB/s |
+| one block, 16 connections, 8 decode threads | 3.9 GB in 1.9 min (fetch 86 s, decode 25 s, CRC 1 s) |
+| one block, 32 connections | 4.0 GB in 1.8 min (fetch 73 s, decode 34 s) |
+| one block, single-threaded decode (before splitting) | ~8 min: LZMA2 decodes at ~14 MB/s per core |
+
+Blocks run side by side, so the whole set takes roughly as long as a few blocks.
+
+```
+data/isles24/
+├── train/                        BIDS, as distributed
+│   ├── raw_data/sub-strokeXXXX/ses-0N/...
+│   ├── derivatives/sub-strokeXXXX/ses-0N/...
+│   └── phenotype/...
+├── MANIFEST.tsv                  path · bytes · block
+└── .state/block-NN.json          written once a block is complete and verified
+```
+
+Every file is checked against the CRC32 that 7-Zip stored in the archive header
+(`tools/sevenzip_header.py` copied those into `tools/isles24_index.json`).
+
+## Remote data
+
+View scans that live on another machine (a cluster, a workstation) without copying them.
+`tools/serve_data.py` lists every 3D `.nii` / `.nii.gz` under a folder and serves it;
+an SSH tunnel carries it to the viewer on your machine.
+
+```
+ your machine                                remote machine
+┌──────────────────────────────┐            ┌─────────────────────────────────┐
+│ ./build.sh                   │            │ tools/serve_data.py data/isles24│
+│ http.server :8173  (viewer)  │            │   /<token>/scans.json           │
+│ browser ── ?data= ──► :8174 ─┼── ssh -L ─►│   /<token>/*.nii.gz      :8174  │
+└──────────────────────────────┘            └─────────────────────────────────┘
+```
+
+| step | where | command |
+|---|---|---|
+| 1. serve | remote | `python3 tools/serve_data.py data/isles24` |
+| 2. tunnel | local | `ssh -N -L 8174:localhost:8174 user@remote` |
+| 3. view | local | `./build.sh && python3 -m http.server 8173 --directory web` |
+| 4. open | local | `http://localhost:8173/?data=http://localhost:8174/` |
+
+On a cluster, run the server inside a job on a compute node and tunnel through the login node:
+
+| step | where | command |
+|---|---|---|
+| 1. serve | cluster | `sbatch -A <account> --qos=<qos> tools/slurm/serve_data.sbatch` |
+| 2. read the log | cluster | `logs/bucket-serve-data-*.out` prints the node, the tunnel and the URL |
+| 3. tunnel | local | `ssh -N -L 8174:<node>:8174 user@login-host` |
+| 4. open | local | the printed `http://localhost:8173/?data=http://localhost:8174/<token>/` |
+
+| detail | |
+|---|---|
+| default bind | `127.0.0.1` (only the tunnel can reach it) |
+| `--bind 0.0.0.0` | needed on a compute node; adds a random path token so others on the network can't browse |
+| served | only `.nii` / `.nii.gz` under the folder, plus `scans.json`; no directory listing |
+| 4D series | perfusion (CTP) is skipped; `--include-4d` lists it |
+| loading | each scan is fetched whole, so a 60 MB CTA takes a few seconds over a home connection |
+
 ## Layout
 
 | path | what |
@@ -136,7 +250,9 @@ Then add the files to `web/scans.json`.
 | `web/` | page, JS shell, styles, font |
 | `web/pkg/` | build output (ignored) |
 | `web/data/` | demo dataset (4 scans) |
-| `tools/` | ISLES'24 fetcher |
+| `tools/` | ISLES'24 fetch / download, remote data server |
+| `tools/slurm/` | Slurm jobs: download array, data server |
+| `data/` | full datasets (ignored) |
 | `docs/` | README images (WebP) |
 
 ## Credits
