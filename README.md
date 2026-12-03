@@ -20,7 +20,7 @@ python3 -m http.server 8173 --directory web  # http://localhost:8173
 
 ## Render presets
 
-![surface, bone, vessels, shell, mip](docs/presets.png)
+![surface, bone, vessels, shell, mip](docs/presets.webp)
 
 | key | preset | shows |
 |---|---|---|
@@ -32,7 +32,7 @@ python3 -m http.server 8173 --directory web  # http://localhost:8173
 
 ## Slice axes
 
-![axial, coronal, sagittal](docs/axes.png)
+![axial, coronal, sagittal](docs/axes.webp)
 
 | key | axis | cut |
 |---|---|---|
@@ -94,7 +94,21 @@ python3 -m http.server 8173 --directory web  # http://localhost:8173
 
 ## Data
 
-Scans come from [ISLES'24](https://zenodo.org/records/17652035) and aren't committed.
+### Demo dataset
+
+Four head CTs from two stroke subjects ship in `web/data/`, so the viewer works right after cloning.
+
+| scan | modality | file size |
+|---|---|---|
+| `0188 cta` | CT angiography | 45 MB |
+| `0188 ncct` | non-contrast CT | 15 MB |
+| `0189 cta` | CT angiography | 60 MB |
+| `0189 ncct` | non-contrast CT | 18 MB |
+
+From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.0 (see [`web/data/LICENSE.md`](web/data/LICENSE.md)).
+
+### More scans
+
 `tools/fetch_isles.py` pulls single subjects out of the 99 GB archive with HTTP range requests:
 
 ```
@@ -121,13 +135,13 @@ Then add the files to `web/scans.json`.
 | `crate/` | Rust core (`lib.rs` is the JS API) |
 | `web/` | page, JS shell, styles, font |
 | `web/pkg/` | build output (ignored) |
-| `web/data/` | scans (ignored) |
+| `web/data/` | demo dataset (4 scans) |
 | `tools/` | ISLES'24 fetcher |
-| `docs/` | README images (animated WebP: ~5× smaller than GIF) |
+| `docs/` | README images (WebP) |
 
 ## Credits
 
 | | |
 |---|---|
-| scans and README images | ISLES'24, CC BY-NC-SA 4.0 |
+| demo scans and README images | ISLES'24, CC BY-NC-SA 4.0 |
 | typeface | Obel Mono, SIL OFL 1.1 (`web/fonts/OFL.txt`) |
