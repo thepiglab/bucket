@@ -2,7 +2,7 @@
 
 CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
 
-![orbit with slice scrubbing](docs/demo.gif)
+![orbit with slice scrubbing](docs/demo.webp)
 
 ## Quick start
 
@@ -123,7 +123,7 @@ Then add the files to `web/scans.json`.
 | `web/pkg/` | build output (ignored) |
 | `web/data/` | scans (ignored) |
 | `tools/` | ISLES'24 fetcher |
-| `docs/` | README images |
+| `docs/` | README images (animated WebP: ~5× smaller than GIF) |
 
 ## Credits
 
