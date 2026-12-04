@@ -1,5 +1,6 @@
 //! CLI entrypoint for `mma-tree` — Rooted Anisotropic Geodesic Arterial Tree MMA extractor.
 
+use mma_tree::m1::{find_ic_box, forward_m1, refine_m1_fullres, sample_master, M1Weights};
 use mma_tree::math::mat4_inv_affine;
 use mma_tree::nifti::{load_canonical_ras, save_canonical_mask_u8_gz};
 use mma_tree::qc::save_qc_png;
@@ -28,6 +29,7 @@ struct CliArgs {
     proximal_mode: ProximalMode,
     write_qc: bool,
     write_nifti: bool,
+    m1_weights: Option<PathBuf>,
     threads: Option<usize>,
 }
 
@@ -76,6 +78,7 @@ fn print_usage() {
          \x20 --proximal-stem <auto|always|never>   Foramen spinosum -> pterion trunk (default: auto)\n\
          \x20 --qc                                  Write hemispherical QC PNG per scan\n\
          \x20 --nifti                               Write 1 mm 3D MMA tube NIfTI per scan\n\
+         \x20 --m1-weights <FILE>                   Also segment L/R motor cortex (M1) using FP16 M1U3 weights\n\
          \x20 --threads <N>                         Rayon worker thread count (default: available CPUs)\n\
          \x20 -h, --help                            Show this help"
     );
@@ -92,6 +95,7 @@ fn parse_args() -> Result<CliArgs, String> {
         proximal_mode: ProximalMode::Auto,
         write_qc: false,
         write_nifti: false,
+        m1_weights: None,
         threads: None,
     };
 
@@ -105,6 +109,9 @@ fn parse_args() -> Result<CliArgs, String> {
             "--demo" => args.demo = true,
             "--qc" => args.write_qc = true,
             "--nifti" => args.write_nifti = true,
+            "--m1-weights" => {
+                args.m1_weights = Some(PathBuf::from(it.next().ok_or("--m1-weights requires a path")?));
+            }
             "--scan-glob" => {
                 args.scan_glob = Some(it.next().ok_or("--scan-glob requires a pattern")?);
             }
@@ -150,6 +157,7 @@ fn process_scan(
     proximal_mode: ProximalMode,
     write_qc: bool,
     write_nifti: bool,
+    m1_weights: Option<&M1Weights>,
 ) -> Result<ScanSummary, String> {
     let t0 = Instant::now();
     let stem = scan_stem(scan_path);
@@ -255,6 +263,22 @@ fn process_scan(
         save_canonical_mask_u8_gz(&nii_path, &tube_vol, vol.dims, &vol.native)?;
     }
 
+    if let Some(w_m1) = m1_weights {
+        let ic = find_ic_box(&vol)?;
+        let master = sample_master(&vol, &ic)?;
+        let (pl, pr) = forward_m1(&master, w_m1, false)?;
+        let (m1_mask, m1_st) = refine_m1_fullres(&vol, &ic, &pl, &pr, 3, 4, false)?;
+        let m1_path = out_dir.join(format!("{stem}_m1_seg.nii.gz"));
+        save_canonical_mask_u8_gz(&m1_path, &m1_mask, vol.dims, &vol.native)?;
+        println!(
+            "    M1 {}: L={:.2} cm3, R={:.2} cm3 -> {}",
+            stem,
+            m1_st.left_cm3,
+            m1_st.right_cm3,
+            m1_path.display()
+        );
+    }
+
     if write_qc {
         if let (Some(ql), Some(qr)) = (qc_l, qc_r) {
             let qc_path = out_dir.join(format!("{stem}_mma_qc.png"));
@@ -357,6 +381,20 @@ fn main() {
         rayon::current_num_threads()
     );
 
+    let m1_w: Option<M1Weights> = match args.m1_weights {
+        Some(ref p) => {
+            let bytes = fs::read(p).unwrap_or_else(|e| {
+                eprintln!("error: read --m1-weights {}: {e}", p.display());
+                process::exit(2);
+            });
+            Some(M1Weights::from_bytes(&bytes).unwrap_or_else(|e| {
+                eprintln!("error: parse --m1-weights {}: {e}", p.display());
+                process::exit(2);
+            }))
+        }
+        None => None,
+    };
+
     let mut results = Vec::with_capacity(my_scans.len());
     for scan in &my_scans {
         match process_scan(
@@ -365,6 +403,7 @@ fn main() {
             args.proximal_mode,
             args.write_qc,
             args.write_nifti,
+            m1_w.as_ref(),
         ) {
             Ok(st) => {
                 let sides = st.sides.as_ref().unwrap();

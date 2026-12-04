@@ -2,4 +2,4 @@
 target = "wasm32-unknown-unknown"
 
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "target-feature=+simd128,+bulk-memory"]
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint"]

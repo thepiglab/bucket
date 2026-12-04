@@ -55,6 +55,14 @@ pub struct Viewer {
     /// Incremental in-browser MMA segmentation session and serialized `.mma.json` result.
     mma_session: Option<mma_tree::session::MmaSession>,
     mma_json: Option<String>,
+    /// Motor cortex (M1) network weights, the running session and the last volumes (cm3, left / right).
+    m1_weights: Option<mma_tree::m1::M1Weights>,
+    m1_session: Option<mma_tree::m1::M1Session>,
+    m1_cm3: [f32; 3],
+    /// Pure non-ML Classical Diffeomorphic Demons M1 template, running session and last volumes.
+    m1_classical_tpl: Option<mma_tree::m1_classical::M1ClassicalTemplate>,
+    m1_classical_session: Option<mma_tree::m1_classical::M1ClassicalSession>,
+    m1_classical_cm3: [f32; 3],
     /// Slice view magnification (1 = whole slice fitted) and the image point, in
     /// screen-oriented 0–1 slice coordinates, shown at the viewport centre.
     zoom2: f32,
@@ -89,6 +97,12 @@ impl Viewer {
             show_labels: true,
             mma_session: None,
             mma_json: None,
+            m1_weights: None,
+            m1_session: None,
+            m1_cm3: [0.0; 3],
+            m1_classical_tpl: None,
+            m1_classical_session: None,
+            m1_classical_cm3: [0.0; 3],
             zoom2: 1.0,
             centre2: [0.5; 2],
         };
@@ -118,6 +132,10 @@ impl Viewer {
         self.label_ids = Vec::new();
         self.mma_session = None;
         self.mma_json = None;
+        self.m1_session = None;
+        self.m1_cm3 = [0.0; 3];
+        self.m1_classical_session = None;
+        self.m1_classical_cm3 = [0.0; 3];
         self.vol = None;
         self.ready = false;
         self.r.free_volume();
@@ -359,28 +377,204 @@ impl Viewer {
                         *dst = t;
                     }
                 }
-                let [nx, ny, _] = vol.dims;
-                let g = vol.grid_dims;
-                let b = volume::BLOCK;
-                for (i, &_id) in ids.iter().enumerate().filter(|(_, &id)| id != 0) {
-                    let v = [i % nx, i / nx % ny, i / (nx * ny)];
-                    let lo = [0, 1, 2].map(|a| v[a].saturating_sub(1) / b);
-                    let hi = [0, 1, 2].map(|a| ((v[a] + 1) / b).min(g[a] - 1));
-                    for gz in lo[2]..=hi[2] {
-                        for gy in lo[1]..=hi[1] {
-                            for gx in lo[0]..=hi[0] {
-                                vol.grid[(gz * g[1] + gy) * g[0] + gx] = 3071;
-                            }
-                        }
-                    }
-                }
-                self.r.upload_grid(vol).map_err(js)?;
-                self.r.upload_labels(vol.dims, &ids).map_err(js)?;
-                self.label_ids = ids;
-                self.show_labels = true;
+                self.commit_labels(ids)?;
             }
         }
         Ok(p)
+    }
+
+    // ---- in-browser motor cortex (M1) segmentation (Rust/WASM) ----------
+
+    /// Load the M1 network (`M1U3` weight file). Needed once, before `begin_segment_m1`.
+    pub fn set_m1_weights(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
+        self.m1_weights = Some(mma_tree::m1::M1Weights::from_bytes(&bytes).map_err(js)?);
+        Ok(())
+    }
+
+    pub fn has_m1_weights(&self) -> bool {
+        self.m1_weights.is_some()
+    }
+
+    /// Begin motor cortex segmentation of the loaded scan. `tta` also runs the mirrored scan
+    /// and averages (slower, slightly steadier). Drive it with `segment_m1_step()`.
+    pub fn begin_segment_m1(&mut self, tta: bool) -> Result<(), JsValue> {
+        if !self.ready || self.vol.is_none() {
+            return Err(js("no volume loaded"));
+        }
+        if self.m1_weights.is_none() {
+            return Err(js("M1 weights not loaded"));
+        }
+        self.m1_session = Some(mma_tree::m1::M1Session::new(3, 4, true, tta));
+        Ok(())
+    }
+
+    /// Advance the M1 segmentation by about one frame of work; returns progress in [0, 1].
+    /// At 1.0 the mask (ids 3 = left, 4 = right) is merged into the label map, under any
+    /// MMA labels already there, and uploaded.
+    pub fn segment_m1_step(&mut self) -> Result<f32, JsValue> {
+        let t0 = js_sys::Date::now();
+        let mut p;
+        {
+            let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else {
+                return Err(js("no volume loaded"));
+            };
+            let (Some(session), Some(w)) = (self.m1_session.as_mut(), self.m1_weights.as_ref()) else {
+                return Ok(1.0);
+            };
+            let grid = mma_tree::tree::FortranI16Grid {
+                data: &vol.data,
+                dims: vol.dims,
+                spacing: [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64],
+                affine: vol.affine,
+            };
+            loop {
+                p = match session.step(&grid, w) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.m1_session = None;
+                        return Err(js(e));
+                    }
+                };
+                if p >= 1.0 || js_sys::Date::now() - t0 > BUDGET_MS {
+                    break;
+                }
+            }
+        }
+        if p >= 1.0 {
+            let mut session = self.m1_session.take().unwrap();
+            if let Some((mask, stats)) = session.take_result() {
+                self.m1_cm3 = [stats.left_cm3 as f32, stats.right_cm3 as f32, if stats.vertex_cut { 1.0 } else { 0.0 }];
+                let mut ids = if self.label_ids.len() == mask.len() {
+                    let mut prev = std::mem::take(&mut self.label_ids);
+                    for v in &mut prev {
+                        if matches!(*v, 3 | 4) {
+                            *v = 0;
+                        }
+                    }
+                    prev
+                } else {
+                    vec![0u8; mask.len()]
+                };
+                for (dst, &m) in ids.iter_mut().zip(&mask) {
+                    if m != 0 && *dst == 0 {
+                        *dst = m;
+                    }
+                }
+                self.commit_labels(ids)?;
+            }
+        }
+        Ok(p)
+    }
+
+    /// The last M1 segmentation: [left_cm3, right_cm3, vertex_cut]. `vertex_cut` is 1 when the
+    /// scan stops below the top of the head, so the upper strip is not in the image.
+    pub fn m1_stats(&self) -> Vec<f32> {
+        self.m1_cm3.to_vec()
+    }
+
+    // ---- in-browser pure non-ML classical motor cortex (M1) segmentation ----
+
+    /// Load the compact `M1CT` classical brain template (gzipped or raw). Needed once before `begin_segment_m1_classical`.
+    pub fn set_m1_classical_template(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
+        use std::io::Read;
+        let raw = if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+            let mut dec = flate2::read::GzDecoder::new(&bytes[..]);
+            let mut out = Vec::new();
+            dec.read_to_end(&mut out).map_err(js)?;
+            out
+        } else {
+            bytes
+        };
+        self.m1_classical_tpl = Some(mma_tree::m1_classical::M1ClassicalTemplate::from_bytes(&raw).map_err(js)?);
+        Ok(())
+    }
+
+    pub fn has_m1_classical_template(&self) -> bool {
+        self.m1_classical_tpl.is_some()
+    }
+
+    /// Begin pure non-ML Classical Diffeomorphic Demons + 3D Geodesic Snap M1 segmentation.
+    /// Drive incrementally with `segment_m1_classical_step()`.
+    pub fn begin_segment_m1_classical(&mut self) -> Result<(), JsValue> {
+        if !self.ready || self.vol.is_none() {
+            return Err(js("no volume loaded"));
+        }
+        if self.m1_classical_tpl.is_none() {
+            return Err(js("classical M1 template not loaded"));
+        }
+        self.m1_classical_session = Some(mma_tree::m1_classical::M1ClassicalSession::new(
+            3,
+            4,
+            true,
+            mma_tree::m1_classical::M1ClassicalConfig::default(),
+        ));
+        Ok(())
+    }
+
+    /// Advance the classical M1 segmentation by ~one frame of work; returns progress in [0, 1].
+    /// At 1.0 the mask (ids 3 = left, 4 = right) merges under any MMA labels and uploads to GPU.
+    pub fn segment_m1_classical_step(&mut self) -> Result<f32, JsValue> {
+        let t0 = js_sys::Date::now();
+        let mut p;
+        {
+            let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else {
+                return Err(js("no volume loaded"));
+            };
+            let (Some(session), Some(tpl)) = (self.m1_classical_session.as_mut(), self.m1_classical_tpl.as_ref()) else {
+                return Ok(1.0);
+            };
+            let grid = mma_tree::tree::FortranI16Grid {
+                data: &vol.data,
+                dims: vol.dims,
+                spacing: [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64],
+                affine: vol.affine,
+            };
+            loop {
+                p = match session.step(&grid, tpl) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.m1_classical_session = None;
+                        return Err(js(e));
+                    }
+                };
+                if p >= 1.0 || js_sys::Date::now() - t0 > BUDGET_MS {
+                    break;
+                }
+            }
+        }
+        if p >= 1.0 {
+            let mut session = self.m1_classical_session.take().unwrap();
+            if let Some((mask, stats)) = session.take_result() {
+                self.m1_classical_cm3 = [
+                    stats.left_cm3 as f32,
+                    stats.right_cm3 as f32,
+                    if stats.vertex_cut { 1.0 } else { 0.0 },
+                ];
+                let mut ids = if self.label_ids.len() == mask.len() {
+                    let mut prev = std::mem::take(&mut self.label_ids);
+                    for v in &mut prev {
+                        if matches!(*v, 3 | 4) {
+                            *v = 0;
+                        }
+                    }
+                    prev
+                } else {
+                    vec![0u8; mask.len()]
+                };
+                for (dst, &m) in ids.iter_mut().zip(&mask) {
+                    if m != 0 && *dst == 0 {
+                        *dst = m;
+                    }
+                }
+                self.commit_labels(ids)?;
+            }
+        }
+        Ok(p)
+    }
+
+    /// Last classical M1 run stats: [left_cm3, right_cm3, vertex_cut].
+    pub fn m1_classical_stats(&self) -> Vec<f32> {
+        self.m1_classical_cm3.to_vec()
     }
 
     /// Serialized `.mma.json` string produced by the last `segment_mma_step()` run.
@@ -678,6 +872,33 @@ impl Viewer {
 }
 
 impl Viewer {
+    /// Make `ids` the label map: un-skip the blocks that hold labels, upload and show it.
+    fn commit_labels(&mut self, ids: Vec<u8>) -> Result<(), JsValue> {
+        let Some(vol) = self.vol.as_mut() else {
+            return Ok(());
+        };
+        let [nx, ny, _] = vol.dims;
+        let g = vol.grid_dims;
+        let b = volume::BLOCK;
+        for (i, &_id) in ids.iter().enumerate().filter(|(_, &id)| id != 0) {
+            let v = [i % nx, i / nx % ny, i / (nx * ny)];
+            let lo = [0, 1, 2].map(|a| v[a].saturating_sub(1) / b);
+            let hi = [0, 1, 2].map(|a| ((v[a] + 1) / b).min(g[a] - 1));
+            for gz in lo[2]..=hi[2] {
+                for gy in lo[1]..=hi[1] {
+                    for gx in lo[0]..=hi[0] {
+                        vol.grid[(gz * g[1] + gy) * g[0] + gx] = 3071;
+                    }
+                }
+            }
+        }
+        self.r.upload_grid(vol).map_err(js)?;
+        self.r.upload_labels(vol.dims, &ids).map_err(js)?;
+        self.label_ids = ids;
+        self.show_labels = true;
+        Ok(())
+    }
+
     /// Voxel index (centres at integers) to world mm, origin at the volume centre.
     fn world(&self, vol: &Volume, p: V3) -> V3 {
         let size = vol.size();

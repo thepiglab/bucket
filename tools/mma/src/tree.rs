@@ -35,9 +35,9 @@ pub trait VolumeGrid: Sync {
         if x > (nx - 1) as f64 || y > (ny - 1) as f64 || z > (nz - 1) as f64 {
             return cval;
         }
-        let x0 = x.floor() as usize;
-        let y0 = y.floor() as usize;
-        let z0 = z.floor() as usize;
+        let x0 = x as usize;
+        let y0 = y as usize;
+        let z0 = z as usize;
         let x1 = (x0 + 1).min(nx - 1);
         let y1 = (y0 + 1).min(ny - 1);
         let z1 = (z0 + 1).min(nz - 1);
@@ -123,9 +123,9 @@ impl<'a> VolumeGrid for FortranI16Grid<'a> {
         if x > (nx - 1) as f64 || y > (ny - 1) as f64 || z > (nz - 1) as f64 {
             return cval;
         }
-        let x0 = x.floor() as usize;
-        let y0 = y.floor() as usize;
-        let z0 = z.floor() as usize;
+        let x0 = x as usize;
+        let y0 = y as usize;
+        let z0 = z as usize;
         let x1 = (x0 + 1).min(nx - 1);
         let y1 = (y0 + 1).min(ny - 1);
         let z1 = (z0 + 1).min(nz - 1);
@@ -470,9 +470,9 @@ impl HemisphereChartSetup {
 
     /// Sample one grid row `iy` using exact 2x even-index skipping (100% mathematically exact
     /// for finding consecutive bone pairs >= 450 HU while cutting trilinear lookups in half).
-    pub fn sample_row_into(
+    pub fn sample_row_into<V: VolumeGrid + ?Sized>(
         &self,
-        vol: &dyn VolumeGrid,
+        vol: &V,
         iy: usize,
         ux_row: &mut [f32],
         uy_row: &mut [f32],
@@ -642,8 +642,8 @@ impl HemisphereChartSetup {
 }
 
 /// Sample an entire hemisphere (parallel across rows when `parallel` feature is enabled).
-pub fn sample_hemisphere_subvox(
-    vol: &dyn VolumeGrid,
+pub fn sample_hemisphere_subvox<V: VolumeGrid + ?Sized>(
+    vol: &V,
     center_mm: Vec3,
     side: Side,
 ) -> Result<HemisphereSample, String> {

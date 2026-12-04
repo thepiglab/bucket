@@ -26,11 +26,14 @@
   <span class="seg" id="cap" title="key C">cap
     <button data-v="1" class="on">on</button><button data-v="0">off</button>
   </span>
-  <span class="seg" id="labels" title="key M · anatomical labels">labels
-    <button data-v="1" class="on">on</button><button data-v="0">off</button>
+  <span class="seg" id="labels" title="key M cycles · which labels to draw">labels
+    <button data-v="all" class="on">all</button><button data-v="mma">mma</button><button data-v="m1">m1</button><button data-v="off">off</button>
   </span>
-  <span class="seg act" id="mma" title="key S · trace the middle meningeal artery on this scan, in the browser">mma
-    <button data-a="run">trace</button><button data-a="dl" hidden title="download the traced lines as .mma.json">save</button>
+  <span class="seg act" id="mma" title="trace the middle meningeal artery on this scan, in the browser">mma
+    <button data-a="run" title="key S · trace the artery tree">trace</button><button data-a="dl" hidden title="download the traced lines as .mma.json">save</button>
+  </span>
+  <span class="seg act" id="m1" title="find the motor cortex on this scan, in the browser">m1
+    <button data-a="run" title="key G · neural network (3D U-Net)">find</button><button data-a="classic" title="shift G · classical registration, no neural network">classic</button>
   </span>
   <span class="seg" id="help" title="key H">help
     <button data-v="1" class="on">on</button><button data-v="0">off</button>
@@ -56,8 +59,9 @@
       <dt>Z Y X</dt><dd>slice axis</dd>
       <dt>F</dt><dd>flip shown side</dd>
       <dt>C</dt><dd>slice cap</dd>
-      <dt>M</dt><dd>anatomical labels</dd>
+      <dt>M</dt><dd>labels: all / mma / m1 / off</dd>
       <dt>S</dt><dd>trace MMA on this scan</dd>
+      <dt>G / ⇧G</dt><dd>find motor cortex (ML / classical)</dd>
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
       <dt>cube</dt><dd>click a face to snap the view</dd>

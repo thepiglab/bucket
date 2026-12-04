@@ -2,6 +2,7 @@
 name = "mma-tree"
 version = "0.1.0"
 edition = "2021"
+default-run = "mma-tree"
 description = "Rooted Anisotropic Geodesic Arterial Tree extractor for Middle Meningeal Artery (MMA) on head CT/CTA (native CLI + WASM library)"
 
 [lib]
@@ -11,6 +12,16 @@ path = "src/lib.rs"
 [[bin]]
 name = "mma-tree"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "m1-seg"
+path = "src/bin/m1_seg.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "m1-classical-seg"
+path = "src/bin/m1_classical_seg.rs"
 required-features = ["cli"]
 
 [features]

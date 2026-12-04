@@ -27,7 +27,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, scan: null, below: true, cap: true, help: true, labels: true,
+  scrub: false, live: false, show: "all", scan: null, below: true, cap: true, help: true, labels: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -141,9 +141,9 @@ for (const type of ["dblclick", "click", "contextmenu"]) cube.addEventListener(t
 
 // Label table: id -> { name, abbrev, side, color }. Ids missing from it get a fallback hue.
 const table = new Map();
+const lut = new Uint8Array(1024);
 {
   const rows = await fetch("labels/labels.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  const lut = new Uint8Array(1024);
   for (let id = 1; id < 256; id++) {
     const h = (id * 137.5) % 360, f = (n) => { const k = (n + h / 60) % 6; return 255 * (1 - 0.75 * Math.max(0, Math.min(k, 4 - k, 1))); };
     lut.set([f(5), f(3), f(1), 255], 4 * id);
@@ -154,7 +154,24 @@ const table = new Map();
     table.set(row.id, row);
     lut.set([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), 4 * row.id);
   }
-  viewer.set_label_colors(lut);
+}
+// Which labels are drawn: "all", one group, or "off". Groups go by the table's abbrev,
+// so the MMA groove maps (ids 5, 6) belong to "mma".
+const GROUPS = { mma: (id) => /^MMA/.test(table.get(id)?.abbrev ?? ""), m1: (id) => table.get(id)?.abbrev === "M1" };
+const shown = (id) => state.show === "all" || !!GROUPS[state.show]?.(id);
+const linesShown = () => state.show === "all" || state.show === "mma";
+function applyShow() {
+  const masked = lut.slice();
+  for (let id = 1; id < 256; id++) if (!shown(id)) masked[4 * id + 3] = 0;
+  viewer.set_label_colors(masked);
+  viewer.set_labels(linesShown() ? lineData : new Float32Array(0));
+  for (const li of $("legend").children) li.hidden = !shown(+li.dataset.id);
+  for (const b of $("labels").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === (state.labels ? state.show : "off"));
+}
+function setShow(v) {
+  if (v !== "off") state.show = v;
+  applyShow();
+  toggle("labels", v !== "off");
 }
 const labelName = (id) => {
   const row = table.get(id);
@@ -183,6 +200,8 @@ function setLabelmap(ids) {
   $("legend").replaceChildren(...ids.map((id) => {
     const li = document.createElement("li"), sw = document.createElement("i");
     sw.style.background = table.get(id)?.color ?? "#888";
+    li.dataset.id = id;
+    li.hidden = !shown(id);
     li.append(sw, shortName(id));
     return li;
   }));
@@ -192,12 +211,14 @@ function setLabelmap(ids) {
 function labelState() {
   const any = !!labels || mapIds.length > 0;
   $("labels").classList.toggle("na", !any);
-  $("labels").title = any ? "key M · anatomical labels" : "no labels for this scan";
+  $("labels").title = any ? "key M cycles · which labels to draw" : "no labels for this scan";
   $("legend").hidden = !state.labels;
 }
 
+let lineData = new Float32Array(0);
 let labels = null; // { sides: [{ tag, segments: [{ name, points }], anchor }] }
 const pool = { tag: [], xm: [] };
+applyShow();
 
 function parseLabels(doc, dims) {
   if (!doc?.sides || doc.dims?.some((d, i) => d !== dims[i])) return null;
@@ -221,7 +242,8 @@ function setLabels(next) {
       for (let i = 1; i < points.length; i++) lines.push(...points[i - 1], ...points[i]);
     }
   }
-  viewer.set_labels(new Float32Array(lines));
+  lineData = new Float32Array(lines);
+  viewer.set_labels(linesShown() ? lineData : new Float32Array(0));
   labelState();
 }
 
@@ -240,7 +262,7 @@ function node(kind, parent, i, html) {
 
 function placeLabels() {
   let nTag = 0, nMark = 0;
-  if (labels && state.labels && state.n) {
+  if (labels && state.labels && linesShown() && state.n) {
     const a = state.axis, k = state.k;
     for (const side of labels.sides) {
       const p = viewer.project(...side.anchor);
@@ -369,7 +391,8 @@ const switches = {
 
 function toggle(key, value) {
   state[key] = value;
-  for (const b of $(key).querySelectorAll("button")) b.classList.toggle("on", (b.dataset.v === "1") === value);
+  if (key === "labels") applyShow();
+  else for (const b of $(key).querySelectorAll("button")) b.classList.toggle("on", (b.dataset.v === "1") === value);
   switches[key](value);
   readout();
   invalidate();
@@ -459,7 +482,7 @@ v2.addEventListener("pointermove", (e) => {
   }
   const r = v2.getBoundingClientRect();
   const p = viewer.probe(e.clientX - r.left, e.clientY - r.top);
-  const named = p[4] && state.labels ? `${labelName(p[4])}\n` : "";
+  const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
   $("hu").textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
 });
 v2.addEventListener("pointerup", () => { wl = null; });
@@ -486,8 +509,10 @@ $("window").append(...Object.keys(WINDOWS).map((n) => new Option(n, n)), Object.
 $("window").addEventListener("change", (e) => { setWindow(...WINDOWS[e.target.value], e.target.value); e.target.blur(); });
 
 for (const key of Object.keys(switches)) {
+  if (key === "labels") continue;
   $(key).addEventListener("click", (e) => e.target.dataset.v && toggle(key, e.target.dataset.v === "1"));
 }
+$("labels").addEventListener("click", (e) => e.target.dataset.v && setShow(e.target.dataset.v));
 try { toggle("help", localStorage.getItem("ct.help") !== "0"); } catch { toggle("help", true); }
 $("axis").addEventListener("click", (e) => e.target.dataset.v && setAxis(+e.target.dataset.v));
 
@@ -504,8 +529,9 @@ addEventListener("keydown", (e) => {
   else if (k === " ") toggle("scrub", !state.scrub);
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
-  else if (k === "m") toggle("labels", !state.labels);
+  else if (k === "m") { const o = ["all", "mma", "m1", "off"]; setShow(o[(o.indexOf(state.labels ? state.show : "off") + 1) % 4]); }
   else if (k === "s") segmentMma();
+  else if (k === "g") { if (e.shiftKey) segmentM1Classical(); else segmentM1(); }
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -566,8 +592,7 @@ async function load(getBytes, scan = {}) {
     mmaJson = null;
     state.live = false;
     $("mma").querySelector('[data-a="dl"]').hidden = true;
-    $("mma").querySelector('[data-a="run"]').disabled = true;
-    $("mma").querySelector('[data-a="run"]').textContent = "trace";
+    for (const [b, word] of ACTIONS) { b.disabled = true; b.textContent = word; b.classList.remove("done"); }
     status("");
     state.n = 0;
     stage.classList.remove("ready");
@@ -586,7 +611,7 @@ async function load(getBytes, scan = {}) {
     stage.classList.add("ready");
     readout();
     state.scan = scan;
-    $("mma").querySelector('[data-a="run"]').disabled = false;
+    for (const [b] of ACTIONS) b.disabled = false;
     await loadLabels(scan, live);
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
@@ -618,18 +643,25 @@ async function loadLabels(scan, live = () => true) {
 
 // ---- in-browser connected MMA segmentation (Rust/WASM) ----
 
+const ACTIONS = [["mma", "run", "trace"], ["m1", "run", "find"], ["m1", "classic", "classic"]].map(([id, a, word]) => [$(id).querySelector(`[data-a="${a}"]`), word]);
 let mmaJson = null;
 let mmaBusy = false;
 
+// After a run, make sure its result is drawn: keep the current choice if it includes
+// the group, else show everything.
+function reveal(group) {
+  setShow(state.labels && state.show === group ? group : "all");
+}
+
 async function segmentMma() {
-  if (mmaBusy || !state.n) return;
+  if (mmaBusy || m1Busy || !state.n) return;
   const token = state.load;
   const live = () => token === state.load;
   const runBtn = $("mma").querySelector('[data-a="run"]');
   const dlBtn = $("mma").querySelector('[data-a="dl"]');
   mmaBusy = true;
   runBtn.classList.add("busy");
-  runBtn.textContent = "tracing 0%";
+  runBtn.textContent = "0%";
   dlBtn.hidden = true;
   status("tracing the middle meningeal artery…");
   progress(0.02);
@@ -642,7 +674,7 @@ async function segmentMma() {
       if (!live()) return;
       p = viewer.segment_mma_step();
       progress(Math.max(0.02, p));
-      runBtn.textContent = `tracing ${Math.round(100 * Math.min(p, 0.99))}%`;
+      runBtn.textContent = `${Math.round(100 * Math.min(p, 0.99))}%`;
     }
     if (!live()) return;
     const raw = viewer.mma_result_json();
@@ -652,8 +684,7 @@ async function segmentMma() {
     setLabels(parseLabels(doc, state.dims));
     setLabelmap(Array.from(viewer.labelmap_ids()));
     state.live = true;
-    if (!state.labels) toggle("labels", true);
-    else invalidate();
+    reveal("mma");
     dlBtn.hidden = false;
     const dt = ((performance.now() - t0) / 1000).toFixed(1);
     const len = (side) => (doc.sides?.[side]?.segments ?? []).reduce((a, s) => a + (s.length_mm || 0), 0).toFixed(0);
@@ -663,7 +694,8 @@ async function segmentMma() {
   } finally {
     mmaBusy = false;
     runBtn.classList.remove("busy");
-    runBtn.textContent = state.live && live() ? "retrace" : "trace";
+    runBtn.textContent = "trace";
+    runBtn.classList.toggle("done", state.live && live());
     if (live()) progress(null);
   }
 }
@@ -680,6 +712,119 @@ $("mma").addEventListener("click", (e) => {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+});
+
+// ---- in-browser motor cortex (M1) segmentation (Rust/WASM) ----
+
+const M1_WEIGHTS = new URL("models/m1_unet3d_f16.bin", location.href).href;
+const M1_CLASSICAL_TPL = new URL("models/m1_classical_tpl.bin", location.href).href;
+let m1Busy = false;
+
+async function segmentM1() {
+  if (m1Busy || mmaBusy || !state.n) return;
+  const token = state.load;
+  const live = () => token === state.load;
+  const runBtn = $("m1").querySelector('[data-a="run"]');
+  m1Busy = true;
+  let done = false;
+  runBtn.classList.add("busy");
+  runBtn.textContent = "0%";
+  status("finding the motor cortex…");
+  progress(0.02);
+  try {
+    if (!viewer.has_m1_weights()) {
+      const r = await fetch(M1_WEIGHTS);
+      if (!r.ok) throw new Error(`model file: HTTP ${r.status}`);
+      viewer.set_m1_weights(new Uint8Array(await r.arrayBuffer()));
+      if (!live()) return;
+    }
+    const t0 = performance.now();
+    viewer.begin_segment_m1(false);
+    for (let p = 0; p < 1;) {
+      await yieldNow();
+      if (!live()) return;
+      p = viewer.segment_m1_step();
+      progress(Math.max(0.02, p));
+      runBtn.textContent = `${Math.round(100 * Math.min(p, 0.99))}%`;
+    }
+    if (!live()) return;
+    setLabelmap(Array.from(viewer.labelmap_ids()));
+    reveal("m1");
+    done = true;
+    const dt = ((performance.now() - t0) / 1000).toFixed(1);
+    const [l, r, cut] = viewer.m1_stats();
+    // a scan that stops below the top of the head cannot show the upper strip
+    const partial = cut ? " · scan stops below the top of the head, strip incomplete" : "";
+    status(l + r > 0
+      ? `motor cortex found in ${dt} s · left ${l.toFixed(1)} cm³ · right ${r.toFixed(1)} cm³${partial}`
+      : `no motor cortex found (${dt} s)${partial}`, { hold: cut ? 12000 : 8000, error: l + r <= 0 });
+  } catch (err) {
+    if (live()) status(`motor cortex search failed: ${err.message ?? err}`, { error: true, hold: 8000 });
+  } finally {
+    m1Busy = false;
+    runBtn.classList.remove("busy");
+    if (live()) {
+      runBtn.textContent = "find";
+      runBtn.classList.toggle("done", done);
+      progress(null);
+    }
+  }
+}
+
+async function segmentM1Classical() {
+  if (m1Busy || mmaBusy || !state.n) return;
+  const token = state.load;
+  const live = () => token === state.load;
+  const runBtn = $("m1").querySelector('[data-a="classic"]');
+  m1Busy = true;
+  let done = false;
+  runBtn.classList.add("busy");
+  runBtn.textContent = "0%";
+  status("running classical M1 (Diffeomorphic Demons, non-ML)…");
+  progress(0.02);
+  try {
+    if (!viewer.has_m1_classical_template()) {
+      const r = await fetch(M1_CLASSICAL_TPL);
+      if (!r.ok) throw new Error(`template file: HTTP ${r.status}`);
+      viewer.set_m1_classical_template(new Uint8Array(await r.arrayBuffer()));
+      if (!live()) return;
+    }
+    const t0 = performance.now();
+    viewer.begin_segment_m1_classical();
+    for (let p = 0; p < 1;) {
+      await yieldNow();
+      if (!live()) return;
+      p = viewer.segment_m1_classical_step();
+      progress(Math.max(0.02, p));
+      runBtn.textContent = `${Math.round(100 * Math.min(p, 0.99))}%`;
+    }
+    if (!live()) return;
+    setLabelmap(Array.from(viewer.labelmap_ids()));
+    reveal("m1");
+    done = true;
+    const dt = ((performance.now() - t0) / 1000).toFixed(1);
+    const [l, r, cut] = viewer.m1_classical_stats();
+    const partial = cut ? " · scan stops below the top of the head, strip incomplete" : "";
+    status(l + r > 0
+      ? `classical M1 (non-ML Demons) in ${dt} s · left ${l.toFixed(1)} cm³ · right ${r.toFixed(1)} cm³${partial}`
+      : `no classical M1 found (${dt} s)${partial}`, { hold: cut ? 12000 : 8000, error: l + r <= 0 });
+  } catch (err) {
+    if (live()) status(`classical M1 failed: ${err.message ?? err}`, { error: true, hold: 8000 });
+  } finally {
+    m1Busy = false;
+    runBtn.classList.remove("busy");
+    if (live()) {
+      runBtn.textContent = "classic";
+      runBtn.classList.toggle("done", done);
+      progress(null);
+    }
+  }
+}
+
+$("m1").addEventListener("click", (e) => {
+  const act = e.target.dataset.a;
+  if (act === "run") segmentM1();
+  else if (act === "classic") segmentM1Classical();
 });
 
 // ?data=<url>: list scans from another server's scans.json (tools/serve_data.py, usually

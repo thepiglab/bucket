@@ -62,11 +62,12 @@ select:focus-visible, button:focus-visible { outline: 1px solid var(--dim); outl
 .seg button { margin-left: 8px; color: var(--dim); }
 .seg button.on { color: var(--fg); }
 .seg button:hover { color: var(--fg); }
-/* action buttons (do something) look different from on/off switches (pick a state) */
-.seg.act button { color: var(--fg); padding: 0 7px; line-height: 18px; border: 1px solid #3a3a3e; border-radius: 2px; }
-.seg.act button:hover { border-color: var(--accent); color: var(--accent); }
-.seg.act button:disabled { color: var(--dim); border-color: var(--line); cursor: default; }
-.seg.act button.busy { color: var(--accent); border-color: var(--accent); cursor: progress; min-width: 9ch; }
+/* action buttons (do something) are accent-coloured; switches (pick a state) are white/dim */
+.seg.act button { color: var(--accent); font-variant-numeric: tabular-nums; }
+.seg.act button:hover { color: var(--fg); }
+.seg.act button:disabled { color: var(--dim); cursor: default; }
+.seg.act button.busy { color: var(--fg); cursor: progress; min-width: 5ch; text-align: left; }
+.seg.act button.done::after { content: " ✓"; color: var(--dim); }
 
 header > * { flex: none; }
 #meta { margin-left: auto; white-space: pre; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

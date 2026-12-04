@@ -69,8 +69,9 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |
 | anywhere | `H` | help overlay |
-| | `M` | anatomical labels on / off |
+| | `M` | labels: all / MMA only / motor cortex only / off |
 | | `S` | trace the MMA on the loaded scan, in the browser |
+| | `G` / `shift G` | find the motor cortex on the loaded scan, in the browser (neural network / classical) |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -123,7 +124,7 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` toggles them.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` (or the `labels` switch) picks all, MMA only, motor cortex only, or off.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
@@ -195,6 +196,150 @@ The tracer follows the grooves the artery leaves on the inside of the skull.
 
 The same Rust code (`tools/mma`) runs in both places: natively as `mma-tree`, and as WASM inside the viewer.
 The trees are automatic and have not been checked by an expert.
+
+### Finding the motor cortex
+
+Press `G` and the viewer marks the precentral gyrus (primary motor cortex, M1) of the loaded
+scan on both sides, next to the MMA trace. It works on non-contrast CT and on CT angiography,
+and runs in the browser like the tracer (2.5 to 4.5 s).
+
+```
+ CT volume
+    │  skull → box hung from the top of the head, resampled to 128 × 160 × 96 (~1.15 mm)
+    ▼
+ 3D U-Net           M1 and S1, left and right (S1 only keeps the two gyri apart)
+    │  probabilities back on the scan's own grid
+    ▼
+ tissue gate        sulcal CSF, old infarct cavities, bone and bright vessels drop out
+    │
+    ▼
+ label ids 3 / 4 (M1 left / right) on the scan's grid
+```
+
+There is no manual M1 annotation behind it. The network learned from MRI: every ISLES'24
+subject has a follow-up MRI registered to the CT, FreeSurfer SynthSeg parcellates that MRI
+(DWI and ADC separately), and the two results' precentral and postcentral gyri (cortex plus
+the white matter core of the gyrus) become the CT's training target. Nobody with anatomical
+training has reviewed the masks, so the numbers below say how well the network reproduces
+that teacher, not how well it finds the true gyrus. As a second opinion, SynthSeg was also run
+on the CT scans themselves; the network never saw those labels.
+
+| run | command | output |
+|---|---|---|
+| in the browser | load or drop a scan, press `G` (or `m1 find`) | label ids 3 / 4 on the scan, volumes in the status line |
+| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right) |
+
+How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
+by a network trained without that subject (five folds, same recipe as the shipped network),
+through the Rust runtime, on the scan's own grid:
+
+| held out | NCCT | CTA |
+|---|---|---|
+| Dice against the MRI teacher, mean / median / 10th percentile | 0.82 / 0.83 / 0.75 | 0.81 / 0.82 / 0.73 |
+| mean distance between the two surfaces | 1.3 mm | 1.3 mm |
+| 95th percentile of that distance | 4.3 mm | 4.4 mm |
+| distance between the two centres | 1.9 mm | 1.9 mm |
+| share of the mask inside the teacher's S1 | 2.7 % | 3.0 % |
+| scans below Dice 0.70 | 13 of 298, lowest 0.50 | |
+| NCCT mask against CTA mask of the same subject, Dice | 0.90 | |
+| Dice against the second opinion (SynthSeg on the NCCT, never used in training; 147 subjects) | 0.82 | 0.80 |
+| for scale: the teacher's two MRI inputs against each other, Dice | 0.87 | |
+| for scale: the MRI teacher against the second opinion, Dice | 0.80 | |
+
+The network agrees with the second opinion at least as well as its own teacher does: it has
+averaged out part of the teacher's noise (the MRI is registered to the CT, not always well)
+rather than copied it.
+
+The shipped network was trained on all subjects but the two demo subjects; on their four scans
+it reaches Dice 0.87 and a surface distance of 0.8 mm. A scan takes 2.5 to 4.5 s in the browser
+and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M weights (5.7 MB as 16-bit floats).
+
+| check | result |
+|---|---|
+| Rust against PyTorch running the same weight file, 16 scans | largest difference in a probability 1e-5, no voxel changes side |
+| box, Rust against Python, all 298 scans, each with its own NIfTI reader | at most 0.06 mm apart (0.0 mm when both are given the same matrix) |
+| 16-bit weight file against the 32-bit checkpoint | 5 to 12 of the 30,000 to 40,000 mask voxels of a scan differ |
+
+What was tried on the way, each measured on the held-out scans of all 149 subjects:
+
+| change | effect | kept |
+|---|---|---|
+| lower end of the tissue gate follows the scan's contrast level (16 HU minus a third of the contrast shift, was 16 HU) | CTA: Dice 0.80 → 0.81, the old bound cut unenhanced white matter; NCCT unchanged; NCCT mask against CTA mask 0.89 → 0.90 | yes |
+| wider rotations in training (20° pitch and roll, 25° yaw; were 20° / 12° / 15°) and elastic deformation | head rolled 20°: +0.007; head turned 25°: +0.014; upright: +0.002, which is within the noise | yes |
+| held-out predictions blended into the target (retrain step 5) | +0.010 against the MRI teacher, +0.006 against the second opinion | yes |
+| SynthSeg on the CT scans as third and fourth teacher | against the MRI teacher −0.005, against the CT labels it was trained on +0.012 to +0.019: the network learns that teacher's mistakes, which depend on the same image | no |
+| averaging with the mirrored scan at run time | +0.002, for twice the time | no (`m1-seg --tta`) |
+
+The box is hung from the top of the space inside the skull, which is found slice by slice as
+the soft tissue inside a closed ring of bone:
+
+| the ring of a slice | what happens |
+|---|---|
+| closed at 450 HU | used as it is |
+| open, but closed at 350 or 250 HU (faint bone, thick slices) | that slice is filled at the lower threshold |
+| open at every threshold (the image cuts the skull off, a burr hole) | bridged from the slices above and below, up to 20 mm |
+| still open | the box is measured on the closed part above it |
+| closed space starts > 30 mm under the top of the bone, or holds < 150 cm³ | refused: `the inside of the skull was not found` (a missing bone flap, or not a head CT) |
+
+A scan that stops below the top of the head gets a box all the same, and the status line says
+that the upper strip cannot be on it.
+
+| retrain | command |
+|---|---|
+| 1. teacher labels (GPU, FreeSurfer) | `sbatch -A <account> --qos=<qos> --partition=<gpu partition> --gpus=1 --array=0-3 tools/slurm/m1_teacher.sbatch` |
+| 2. training set (CPU) | `python3 tools/m1/prepare_m1_dataset.py --workers 24` |
+| 3. five folds (GPU) | `export TAG=cv ARGS="--save-val-probs data/m1_oof/cv"; sbatch -A <account> --qos=<qos> --partition=<gpu partition> --gpus=1 --array=0-4 --export=ALL tools/slurm/m1_train.sbatch` |
+| 4. check a fold (CPU) | `TAG=cv-f0 sbatch -A <account> --qos=<qos> --export=ALL tools/slurm/m1_eval.sbatch` |
+| 5. final network (GPU) | `export TAG=final ARGS="--train-all --epochs 600 --soft-dir data/m1_oof/cv"; sbatch -A <account> --qos=<qos> --partition=<gpu partition> --gpus=1 --export=ALL tools/slurm/m1_train.sbatch` |
+| 6. ship | copy `data/m1_runs/final/m1_unet3d_f16.bin` to `web/models/`, `./build.sh` |
+| second opinion: SynthSeg on the CT (CPU) | `export SOURCE=ct NUM_SHARDS=16 CHUNK=6; sbatch -A <account> --qos=<qos> --mem=48G --array=0-15 --export=ALL tools/slurm/m1_teacher.sbatch`, then step 4 with `EVAL_ARGS="--teacher-dir data/m1_synthseg/isles24_ct --teacher-weight cta=0"` |
+
+Step 3 trains five networks, each on four fifths of the subjects, and saves what each one
+predicts for the subjects it never saw. Step 5 trains the shipped network on all subjects
+(the two demo subjects stay out) against a blend of the teacher and those held-out
+predictions, which averages out part of the teacher's noise: held out, it raises Dice against
+the MRI teacher by 0.010 and against the second opinion by 0.006. That check is slightly
+generous, because the five networks of step 3 have seen the subjects that a fold of the check
+holds out. One fold was therefore repeated with helper networks that had not: +0.004 instead of
+that fold's +0.013 against the MRI teacher, +0.006 instead of +0.013 against the second
+opinion. The helpers were also trained on a quarter fewer subjects, which explains most of the
+gap; the best estimate of what the leak adds to the held-out Dice above is 0.004. A fold takes
+about half an hour on one GPU and the final network about an hour.
+
+| script (`tools/m1/`) | does |
+|---|---|
+| `prepare_m1_dataset.py` | box, input grid and teacher target for every scan |
+| `train_m1_unet.py` | training, cross-validation (`--fold`), FP16 export; all augmentation on the GPU |
+| `check_parity.py` | Rust runtime against PyTorch running the same exported file |
+| `test_box_leaks.py` | the box on a scan with simulated faint bone, a burr hole and missing bone flaps |
+| `eval_m1_native.py` | Dice and surface distance against the teacher (the MRI one, or the CT one) on the scan's own grid, picture sheets |
+| `qc_montage.py`, `surface_view.py` | pictures: slices through the strip; the brain surface seen from above |
+
+The same Rust code (`tools/mma/src/m1.rs`) runs natively as `m1-seg` and as WASM inside the viewer;
+the network is a list of operations stored in the weight file, interpreted the same way by
+PyTorch and by Rust.
+
+What it cannot do, and where it fails:
+
+- Nobody with anatomical training has checked the masks or the teachers. The second opinion
+  (SynthSeg on the CT itself) settles some of the disagreements: on sub-stroke0143 and 0140 the
+  MRI teacher's outline runs into the skull (the MRI is badly registered) and the network sits
+  on the second opinion's strip (Dice 0.8). On sub-stroke0052, the worst scan (Dice 0.5), the
+  MRI teacher and the second opinion both put the upper strip one gyrus behind the network's,
+  on both sides: there the network is probably wrong.
+- Other low scans: 0028 (head turned about 30°), 0013 (wide ventricles; no two teachers agree),
+  0107 (ragged teacher outlines against a smooth mask).
+- The hand-drawn M1 label of sub-stroke0189 in `web/data` lies one gyrus behind the network's
+  mask; the MRI teacher and the second opinion both side with the network (Dice 0.86 and 0.83).
+- All training scans are admission scans of adult stroke patients (ISLES'24). Children,
+  tumours, bleeds that shift the brain and scans after surgery are untested.
+- A missing bone flap is refused, not segmented. A defect of 2 to 4 cm, or an image that cuts
+  the skull off, is bridged from the slices above and below or leaves the box measured on the
+  closed part of the skull above it: on the 57 ISLES'24 scans where a ring had to be bridged
+  the result is nearly as good as on the rest (Dice 0.805 against 0.813), and on a simulated
+  3 cm defect the mask kept a Dice of 0.90 to 0.96 with the mask of the intact scan.
+- The mask is a strip of tissue, not a surface: sulcal CSF is cut out at the scan's own
+  resolution, which on 2 to 5 mm slices is coarse.
 
 ### More scans
 
@@ -341,9 +486,10 @@ On a cluster, run the server inside a job on a compute node and tunnel through t
 | `web/data/` | demo dataset (4 scans + label maps) |
 | `web/labels/` | label table, MMA polylines |
 | `tools/` | ISLES'24 fetch / download, remote data server |
-| `tools/m1/` | labelling scripts and annotations |
-| `tools/mma/` | MMA tree tracer (Rust library + CLI, also built into the viewer) |
-| `tools/slurm/` | Slurm jobs: download array, data server, MMA tracing |
+| `web/models/` | motor-cortex network weights (FP16) |
+| `tools/m1/` | motor cortex: training set, training, checks; older labelling scripts and annotations |
+| `tools/mma/` | MMA tree tracer and motor-cortex runtime (Rust library + CLIs, also built into the viewer) |
+| `tools/slurm/` | Slurm jobs: download array, data server, MMA tracing, motor-cortex teacher / training / check |
 | `data/` | full datasets (ignored) |
 | `docs/` | README images (WebP) |
 

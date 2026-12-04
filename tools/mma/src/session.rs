@@ -89,7 +89,7 @@ impl MmaSession {
 
     /// Advance one small slice of work; returns progress in `[0.0, 1.0]`.
     /// When it returns `Ok(1.0)`, call `take_result()`.
-    pub fn step(&mut self, vol: &dyn VolumeGrid, row_batch: usize) -> Result<f32, String> {
+    pub fn step<V: VolumeGrid>(&mut self, vol: &V, row_batch: usize) -> Result<f32, String> {
         let do_prox = self.proximal_mode == ProximalMode::Always
             || (self.proximal_mode == ProximalMode::Auto && vol.spacing()[2] <= 1.0);
 
