@@ -895,7 +895,7 @@ impl Viewer {
             basis: b,
         };
         let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
-        let (mut lab_out, mut lab_in, mut meas) = (vec![], vec![], vec![]);
+        let (lab_out, mut lab_in, mut meas): (Vec<f32>, _, _) = (vec![], vec![], vec![]);
 
         if let Some(vol) = self.vol.as_ref().filter(|_| self.ready) {
             let b = &frame.basis;
@@ -955,12 +955,18 @@ impl Viewer {
                 for seg in self.labels.chunks_exact(6) {
                     let (p0, p1) = ([seg[0], seg[1], seg[2]], [seg[3], seg[4], seg[5]]);
                     let mid = scale(add(p0, p1), 0.5);
-                    let dst = if self.in_slab(mid) { &mut lab_in } else { &mut lab_out };
-                    dst.extend_from_slice(&self.world(vol, p0));
-                    dst.extend_from_slice(&self.world(vol, p1));
+                    // like the label map, lines only show in the part of the volume that is drawn
+                    if !self.in_slab(mid) {
+                        continue;
+                    }
+                    lab_in.extend_from_slice(&self.world(vol, p0));
+                    lab_in.extend_from_slice(&self.world(vol, p1));
                 }
                 for seg in self.measure.chunks_exact(6) {
                     let (p0, p1) = ([seg[0], seg[1], seg[2]], [seg[3], seg[4], seg[5]]);
+                    if !self.in_slab(scale(add(p0, p1), 0.5)) {
+                        continue;
+                    }
                     meas.extend_from_slice(&self.world(vol, p0));
                     meas.extend_from_slice(&self.world(vol, p1));
                 }
