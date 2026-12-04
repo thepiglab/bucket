@@ -527,10 +527,6 @@ addEventListener("keydown", (e) => {
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") toggle("labels", !state.labels);
-  else if (k === "s") runTool("mma");
-  else if (k === "g") runTool(e.shiftKey ? "cl" : "ai");
-  else if (k === "a") runAll();
-  else if (k === "t") flipM1();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -752,8 +748,7 @@ async function runTool(id) {
   }
 }
 
-// Flip between the two motor cortex results: network only <-> classical only (key T, or
-// click a row's name to show just that one; click it again for both).
+// Click a motor cortex row's name to show only that result; click it again for both.
 function soloM1(id) {
   const other = id === "ai" ? "cl" : "ai";
   const solo = state.labels && state.vis[id] && !state.vis[other];
@@ -762,7 +757,6 @@ function soloM1(id) {
   if (!state.labels) toggle("labels", true);
   else { applyShow(); readout(); invalidate(); }
 }
-const flipM1 = () => soloM1(state.vis.ai && !state.vis.cl ? "cl" : "ai");
 
 async function runAll() {
   const token = state.load;

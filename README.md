@@ -71,11 +71,9 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | anywhere | `H` | help overlay |
 | | `M` | labels on / off |
 | tools panel | dot | show / hide that tool's result |
-| | `T` / click a motor cortex name | flip between the network and the classical result (click again for both) |
+| | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
-| | `run all` / `A` | run all three; with both motor cortex results it shows their Dice |
-| | `S` | trace the MMA on the loaded scan, in the browser |
-| | `G` / `shift G` | find the motor cortex on the loaded scan, in the browser (neural network / classical) |
+| | `run all` | run all three; with both motor cortex results it shows their Dice |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -165,7 +163,7 @@ The Python scripts need `numpy scipy scikit-image nibabel`.
 
 <img src="docs/mma.webp" width="420" alt="Inside of the skull, then the traced middle meningeal artery tree drawn on it">
 
-Press `S` and the viewer traces the artery on the loaded scan (about 4 s for this one).
+Click `trace` in the tools panel and the viewer traces the artery on the loaded scan (about 4 s for this one).
 The tracer follows the grooves the artery leaves on the inside of the skull.
 
 ```
@@ -183,7 +181,7 @@ The tracer follows the grooves the artery leaves on the inside of the skull.
 
 | run | command | output |
 |---|---|---|
-| in the browser | load or drop a scan, press `S` (or `trace` in the tools panel) | lines on the scan; `save` downloads `<scan>.mma.json` |
+| in the browser | load or drop a scan, click `trace` in the tools panel | lines on the scan; `save` downloads `<scan>.mma.json` |
 | one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` | `out/<scan>.mma.json` |
 | many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` | one `.mma.json` per scan |
 
@@ -205,7 +203,7 @@ The trees are automatic and have not been checked by an expert.
 
 ### Finding the motor cortex
 
-Press `G` and the viewer marks the precentral gyrus (primary motor cortex, M1) of the loaded
+Click `find` in the tools panel and the viewer marks the precentral gyrus (primary motor cortex, M1) of the loaded
 scan on both sides, next to the MMA trace. It works on non-contrast CT and on CT angiography,
 and runs in the browser like the tracer (2.5 to 4.5 s).
 
@@ -232,7 +230,7 @@ on the CT scans themselves; the network never saw those labels.
 
 | run | command | output |
 |---|---|---|
-| in the browser | load or drop a scan, press `G` (or `find` in the tools panel) | label ids 3 / 4 on the scan, volumes on its row in the panel |
+| in the browser | load or drop a scan, click `find` in the tools panel | label ids 3 / 4 on the scan, volumes on its row in the panel |
 | scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right) |
 
 How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
