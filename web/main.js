@@ -27,7 +27,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, set: 0, live: false, scan: null, below: true, cap: true, help: true, labels: true,
+  scrub: false, live: false, scan: null, below: true, cap: true, help: true, labels: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -506,7 +506,6 @@ addEventListener("keydown", (e) => {
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") toggle("labels", !state.labels);
   else if (k === "s") segmentMma();
-  else if (k === "a") setSet(state.live ? state.set : 1 - state.set);
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -588,7 +587,6 @@ async function load(getBytes, scan = {}) {
     readout();
     state.scan = scan;
     $("mma").querySelector('[data-a="run"]').disabled = false;
-    syncSets();
     await loadLabels(scan, live);
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
@@ -597,11 +595,8 @@ async function load(getBytes, scan = {}) {
   }
 }
 
-// Annotation sets: a scan's own "lines" / "labelmap" are the "current" set. An optional
-// data/report/sets.json (not in the repo) adds a second set per scan file, for comparing
-// two annotations of the same scan; the header switch or key A flips between them.
 async function loadLabels(scan, live = () => true) {
-  const set = state.set === 1 && scan.alt ? scan.alt : scan;
+  const set = scan;
   setLabels(null);
   viewer.clear_labelmap();
   setLabelmap([]);
@@ -619,29 +614,6 @@ async function loadLabels(scan, live = () => true) {
     setLabelmap(Array.from(viewer.set_labelmap(map)));
     invalidate();
   }
-}
-
-function syncSets() {
-  const alt = !!state.scan?.alt;
-  $("set").classList.toggle("na", !alt);
-  $("set").title = alt ? "key A · switch annotation set" : "no second annotation set for this scan";
-  for (const b of $("set").querySelectorAll("button")) b.classList.toggle("on", !state.live && +b.dataset.v === (alt ? state.set : 0));
-  if (state.live) $("set").title = "showing the MMA traced in the browser · click a set (or key A) to go back";
-}
-
-function setSet(v) {
-  if (!state.scan) return;
-  if (!state.scan.alt) v = 0;
-  if (v === state.set && !state.live) return;
-  state.set = v;
-  state.live = false;
-  mmaJson = null;
-  $("mma").querySelector('[data-a="dl"]').hidden = true;
-  if (!mmaBusy) $("mma").querySelector('[data-a="run"]').textContent = "trace";
-  status("");
-  syncSets();
-  const token = state.load;
-  loadLabels(state.scan, () => token === state.load && state.set === v);
 }
 
 // ---- in-browser connected MMA segmentation (Rust/WASM) ----
@@ -680,13 +652,12 @@ async function segmentMma() {
     setLabels(parseLabels(doc, state.dims));
     setLabelmap(Array.from(viewer.labelmap_ids()));
     state.live = true;
-    syncSets();
     if (!state.labels) toggle("labels", true);
     else invalidate();
     dlBtn.hidden = false;
     const dt = ((performance.now() - t0) / 1000).toFixed(1);
     const len = (side) => (doc.sides?.[side]?.segments ?? []).reduce((a, s) => a + (s.length_mm || 0), 0).toFixed(0);
-    status(`MMA traced in ${dt} s · left ${len("left")} mm · right ${len("right")} mm · A to go back`, { hold: 8000 });
+    status(`MMA traced in ${dt} s · left ${len("left")} mm · right ${len("right")} mm`, { hold: 8000 });
   } catch (err) {
     if (live()) status(`MMA trace failed: ${err.message ?? err}`, { error: true, hold: 8000 });
   } finally {
@@ -716,15 +687,9 @@ $("mma").addEventListener("click", (e) => {
 const DATA = new URLSearchParams(location.search).get("data");
 const scansUrl = new URL("scans.json", DATA ? DATA.replace(/\/?$/, "/") : location.href).href;
 const scans = await fetch(scansUrl).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-const setsUrl = new URL("data/report/sets.json", scansUrl).href;
-const sets = await fetch(setsUrl, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 for (const s of scans) {
-  const alt = sets?.scans?.[s.file];
-  if (alt) s.alt = Object.fromEntries(["lines", "labelmap"].filter((k) => alt[k]).map((k) => [k, new URL(alt[k], setsUrl.replace(/data\/report\/sets\.json$/, "")).href]));
   for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
 }
-if (sets?.name) $("set").querySelector('[data-v="1"]').textContent = sets.name;
-$("set").addEventListener("click", (e) => e.target.dataset.v && setSet(+e.target.dataset.v));
 $("scan").append(...scans.map((s) => new Option(s.name, s.file)));
 const loadScan = (s) => load((p) => fetchBytes(s.file, p), s);
 $("scan").addEventListener("change", (e) => { const s = scans.find((s) => s.file === e.target.value); e.target.blur(); if (s) loadScan(s); });

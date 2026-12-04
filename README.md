@@ -71,7 +71,6 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | anywhere | `H` | help overlay |
 | | `M` | anatomical labels on / off |
 | | `S` | trace the MMA on the loaded scan, in the browser |
-| | `A` | switch annotation set (if `web/data/report/sets.json` adds a second one); go back after a trace |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -157,19 +156,45 @@ The Python scripts need `numpy scipy scikit-image nibabel`.
 
 ### Tracing the MMA
 
+<img src="docs/mma.webp" width="420" alt="Inside of the skull, then the traced middle meningeal artery tree drawn on it">
+
+Press `S` and the viewer traces the artery on the loaded scan (about 4 s for this one).
+The tracer follows the grooves the artery leaves on the inside of the skull.
+
 ```
-            tools/mma  (Rust: mma_tree)
-           /                          \
-   mma-tree CLI                 web/pkg (WASM)
-   batch over scans             `S` / "mma trace" in the viewer
-   -> <scan>.mma.json           -> lines + tube on the loaded scan, "save" downloads .mma.json
+ CT volume
+    │  inner skull surface (450 HU, sub-voxel), unrolled per hemisphere
+    ▼
+ groove map         multi-scale ridge filter picks out tube-shaped furrows
+    │  sutures down-weighted, root found at the pterion
+    ▼
+ shortest paths     from the root along the grooves, tips traced back
+    │
+    ▼
+ one connected tree per side → 3D polylines + tube labels (ids 1 / 2)
 ```
 
-| run | command |
+| run | command | output |
+|---|---|---|
+| in the browser | load or drop a scan, press `S` (or `mma trace`) | lines on the scan; `save` downloads `<scan>.mma.json` |
+| one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` | `out/<scan>.mma.json` |
+| many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` | one `.mma.json` per scan |
+
+| CLI flag | does |
 |---|---|
-| in the browser | load or drop a scan, press `S` (a few seconds) |
-| one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` |
-| many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` |
+| `--scan-glob`, `--demo` | pick scans by pattern, or the two demo CTAs |
+| `--shard-id`, `--num-shards` | split a cohort across array tasks |
+| `--proximal-stem auto\|always\|never` | add the trunk from foramen spinosum to the pterion (thin-slice scans) |
+| `--nifti`, `--qc` | also write a label volume (`_mma_connected.nii.gz`) / a QC picture (`_mma_qc.png`) |
+| `--threads` | worker threads |
+
+| measured | value |
+|---|---|
+| browser trace, 0188 CTA | 4.0 s · left 1,144 mm · right 1,050 mm |
+| CLI, 149 CTAs | ~1.2 s per scan (median) · ~1,300 mm of tree per side (median) |
+
+The same Rust code (`tools/mma`) runs in both places: natively as `mma-tree`, and as WASM inside the viewer.
+The trees are automatic and have not been checked by an expert.
 
 ### More scans
 
