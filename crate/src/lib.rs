@@ -446,9 +446,13 @@ impl Viewer {
                 self.m1_cm3 = [stats.left_cm3 as f32, stats.right_cm3 as f32, if stats.vertex_cut { 1.0 } else { 0.0 }];
                 let mut ids = if self.label_ids.len() == mask.len() {
                     let mut prev = std::mem::take(&mut self.label_ids);
+                    // drop the previous network result; where both methods agreed (9 / 10)
+                    // the classical result (7 / 8) stays
                     for v in &mut prev {
-                        if matches!(*v, 3 | 4) {
-                            *v = 0;
+                        match *v {
+                            3 | 4 => *v = 0,
+                            9 | 10 => *v -= 2,
+                            _ => {}
                         }
                     }
                     prev
@@ -456,8 +460,12 @@ impl Viewer {
                     vec![0u8; mask.len()]
                 };
                 for (dst, &m) in ids.iter_mut().zip(&mask) {
-                    if m != 0 && *dst == 0 {
-                        *dst = m;
+                    if m != 0 {
+                        match *dst {
+                            0 => *dst = m,
+                            7 | 8 => *dst += 2,
+                            _ => {}
+                        }
                     }
                 }
                 self.commit_labels(ids)?;
@@ -552,9 +560,13 @@ impl Viewer {
                 ];
                 let mut ids = if self.label_ids.len() == mask.len() {
                     let mut prev = std::mem::take(&mut self.label_ids);
+                    // drop the previous classical result (7 / 8); where both methods agreed
+                    // (9 / 10) the network result (3 / 4) stays
                     for v in &mut prev {
-                        if matches!(*v, 3 | 4) {
-                            *v = 0;
+                        match *v {
+                            7 | 8 => *v = 0,
+                            9 | 10 => *v -= 6,
+                            _ => {}
                         }
                     }
                     prev
@@ -562,8 +574,12 @@ impl Viewer {
                     vec![0u8; mask.len()]
                 };
                 for (dst, &m) in ids.iter_mut().zip(&mask) {
-                    if m != 0 && *dst == 0 {
-                        *dst = m;
+                    if m != 0 {
+                        match *dst {
+                            0 => *dst = m + 4,
+                            3 | 4 => *dst += 6,
+                            _ => {}
+                        }
                     }
                 }
                 self.commit_labels(ids)?;
@@ -575,6 +591,24 @@ impl Viewer {
     /// Last classical M1 run stats: [left_cm3, right_cm3, vertex_cut].
     pub fn m1_classical_stats(&self) -> Vec<f32> {
         self.m1_classical_cm3.to_vec()
+    }
+
+    /// Agreement of the two motor cortex results in the label map: Dice of the network
+    /// mask (ids 3, 4, 9, 10) and the classical mask (7, 8, 9, 10); -1 when one is missing.
+    pub fn m1_agreement(&self) -> f32 {
+        let (mut ai, mut cl, mut both) = (0u64, 0u64, 0u64);
+        for &id in &self.label_ids {
+            match id {
+                3 | 4 => ai += 1,
+                7 | 8 => cl += 1,
+                9 | 10 => both += 1,
+                _ => {}
+            }
+        }
+        if ai + both == 0 || cl + both == 0 {
+            return -1.0;
+        }
+        (2 * both) as f32 / (ai + cl + 2 * both) as f32
     }
 
     /// Serialized `.mma.json` string produced by the last `segment_mma_step()` run.

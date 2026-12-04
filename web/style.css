@@ -62,13 +62,6 @@ select:focus-visible, button:focus-visible { outline: 1px solid var(--dim); outl
 .seg button { margin-left: 8px; color: var(--dim); }
 .seg button.on { color: var(--fg); }
 .seg button:hover { color: var(--fg); }
-/* action buttons (do something) are accent-coloured; switches (pick a state) are white/dim */
-.seg.act button { color: var(--accent); font-variant-numeric: tabular-nums; }
-.seg.act button:hover { color: var(--fg); }
-.seg.act button:disabled { color: var(--dim); cursor: default; }
-.seg.act button.busy { color: var(--fg); cursor: progress; min-width: 5ch; text-align: left; }
-.seg.act button.done::after { content: " ✓"; color: var(--dim); }
-
 header > * { flex: none; }
 #meta { margin-left: auto; white-space: pre; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
@@ -208,3 +201,33 @@ header > * { flex: none; }
   pointer-events: none;
 }
 #stage:not(.ready) .o, #stage:not(.ready) #mark, #stage:not(.ready) #fill { visibility: hidden; }
+
+/* tools panel (3D view, top right): one row per tool - dot (show / hide), name, run, result */
+#tools {
+  position: absolute; top: 10px; right: 12px; z-index: 2; cursor: default;
+  display: grid; grid-template-columns: auto auto auto auto auto; gap: 0 10px; align-items: baseline;
+  padding: 5px 10px 6px; line-height: 1.7; background: rgba(16, 16, 18, 0.78); border: 1px solid var(--line);
+}
+#stage:not(.ready) #tools { visibility: hidden; }
+#tools .tool { display: contents; }
+#tools .tool > * { white-space: nowrap; }
+#tools .tool > .dot { grid-column: 1; }
+#tools .tool > span { grid-column: 2; }
+#tools .tool > [data-a="run"] { grid-column: 3; min-width: 5ch; }
+#tools .tool > output { grid-column: 4; }
+#tools .tool > [data-a="dl"] { grid-column: 5; }
+#tools .tool > span { color: var(--dim); }
+#tools output { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tools .tool.miss output { color: #f0a8a0; }
+#tools .tool:not(.done) output { color: var(--dim); }
+#tools button { color: var(--accent); text-align: left; }
+#tools button:hover { color: var(--fg); }
+#tools button:disabled { color: var(--dim); cursor: default; }
+#tools .busy button[data-a="run"] { color: var(--fg); cursor: progress; }
+#tools .dot { width: 9px; height: 9px; align-self: center; border-radius: 50%; background: var(--c); border: 1px solid var(--c); padding: 0; }
+#tools .off .dot { background: none; opacity: 0.6; }
+#tools [data-t="mma"] { --c: #40ebd9; }
+#tools [data-t="ai"] { --c: #ff5c8a; }
+#tools [data-t="cl"] { --c: #ffb347; }
+#tools .all { grid-column: 2 / 4; margin-top: 2px; white-space: nowrap; }
+#tools #cmp { grid-column: 4 / -1; margin-top: 2px; color: var(--dim); white-space: nowrap; }

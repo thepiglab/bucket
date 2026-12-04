@@ -4,5 +4,9 @@
   {"id": 3, "name": "precentral gyrus (primary motor cortex)", "abbrev": "M1", "side": "L", "color": "#ff5c8a"},
   {"id": 4, "name": "precentral gyrus (primary motor cortex)", "abbrev": "M1", "side": "R", "color": "#b07cff"},
   {"id": 5, "name": "groove / bony canal of the middle meningeal artery", "abbrev": "MMA groove", "side": "L", "color": "#7dff6a"},
-  {"id": 6, "name": "groove / bony canal of the middle meningeal artery", "abbrev": "MMA groove", "side": "R", "color": "#7dff6a"}
+  {"id": 6, "name": "groove / bony canal of the middle meningeal artery", "abbrev": "MMA groove", "side": "R", "color": "#7dff6a"},
+  {"id": 7, "name": "precentral gyrus, classical method", "abbrev": "M1 classical", "side": "L", "color": "#ffb347"},
+  {"id": 8, "name": "precentral gyrus, classical method", "abbrev": "M1 classical", "side": "R", "color": "#5cc8ff"},
+  {"id": 9, "name": "precentral gyrus, both methods", "abbrev": "M1 both", "side": "L", "color": "#f4f4f4"},
+  {"id": 10, "name": "precentral gyrus, both methods", "abbrev": "M1 both", "side": "R", "color": "#f4f4f4"}
 ]

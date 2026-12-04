@@ -69,7 +69,10 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |
 | anywhere | `H` | help overlay |
-| | `M` | labels: all / MMA only / motor cortex only / off |
+| | `M` | labels on / off |
+| tools panel | dot | show / hide that tool's result |
+| | `trace` / `find` | run that tool; the result and time stay on the row |
+| | `run all` / `A` | run all three; with both motor cortex results it shows their Dice |
 | | `S` | trace the MMA on the loaded scan, in the browser |
 | | `G` / `shift G` | find the motor cortex on the loaded scan, in the browser (neural network / classical) |
 | | drop file | open `.nii` / `.nii.gz` |
@@ -124,13 +127,15 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` (or the `labels` switch) picks all, MMA only, motor cortex only, or off.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` switches them all on or off; the dots in the tools panel show or hide one result.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
 | 1 / 2 | middle meningeal artery, L / R | cyan | all four | one connected tree per side, traced automatically on the CTA by `tools/mma` (grooves on the inner table), drawn as a 1 mm tube; copied to the NCCT by registration |
 | 3 / 4 | precentral gyrus (M1), L / R | pink / violet | all four | central + precentral sulcus traced on the NCCT, filled to the cortical ribbon, registered to the CTA |
 | 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
+| 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
+| 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
 
 | scan | MMA tree, L / R | M1 (NCCT slices) |
 |---|---|---|
@@ -177,7 +182,7 @@ The tracer follows the grooves the artery leaves on the inside of the skull.
 
 | run | command | output |
 |---|---|---|
-| in the browser | load or drop a scan, press `S` (or `mma trace`) | lines on the scan; `save` downloads `<scan>.mma.json` |
+| in the browser | load or drop a scan, press `S` (or `trace` in the tools panel) | lines on the scan; `save` downloads `<scan>.mma.json` |
 | one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` | `out/<scan>.mma.json` |
 | many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` | one `.mma.json` per scan |
 
@@ -226,7 +231,7 @@ on the CT scans themselves; the network never saw those labels.
 
 | run | command | output |
 |---|---|---|
-| in the browser | load or drop a scan, press `G` (or `m1 find`) | label ids 3 / 4 on the scan, volumes in the status line |
+| in the browser | load or drop a scan, press `G` (or `find` in the tools panel) | label ids 3 / 4 on the scan, volumes on its row in the panel |
 | scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right) |
 
 How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
