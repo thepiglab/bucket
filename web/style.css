@@ -62,6 +62,11 @@ select:focus-visible, button:focus-visible { outline: 1px solid var(--dim); outl
 .seg button { margin-left: 8px; color: var(--dim); }
 .seg button.on { color: var(--fg); }
 .seg button:hover { color: var(--fg); }
+/* action buttons (do something) look different from on/off switches (pick a state) */
+.seg.act button { color: var(--fg); padding: 0 7px; line-height: 18px; border: 1px solid #3a3a3e; border-radius: 2px; }
+.seg.act button:hover { border-color: var(--accent); color: var(--accent); }
+.seg.act button:disabled { color: var(--dim); border-color: var(--line); cursor: default; }
+.seg.act button.busy { color: var(--accent); border-color: var(--accent); cursor: progress; min-width: 9ch; }
 
 header > * { flex: none; }
 #meta { margin-left: auto; white-space: pre; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -174,7 +179,16 @@ header > * { flex: none; }
 .c.tl { top: 10px; left: 12px; }
 .c.bl { bottom: 10px; left: 12px; }
 .c.br { bottom: 10px; right: 12px; text-align: right; }
-.c.tr { top: 10px; right: 12px; margin: 0; padding: 0; list-style: none; }
+#legend { left: 12px; bottom: 32px; margin: 0; padding: 0; list-style: none; }
+#status {
+  position: absolute; left: 12px; top: 10px; z-index: 2; max-width: calc(100% - 24px);
+  padding: 3px 9px; background: #17171a; border: 1px solid #3a3a3e; color: var(--fg);
+  pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; transition: opacity 0.3s;
+}
+#status.on { opacity: 1; }
+#status.err { border-color: #b4483f; color: #f0a8a0; }
+#stage.show-help #status { top: auto; bottom: 138px; }
 #legend i { display: inline-block; width: 7px; height: 7px; margin-right: 7px; }
 
 #progress {

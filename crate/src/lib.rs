@@ -52,6 +52,9 @@ pub struct Viewer {
     /// Label id per voxel on the volume's grid; empty when no label map is loaded.
     label_ids: Vec<u8>,
     show_labels: bool,
+    /// Incremental in-browser MMA segmentation session and serialized `.mma.json` result.
+    mma_session: Option<mma_tree::session::MmaSession>,
+    mma_json: Option<String>,
     /// Slice view magnification (1 = whole slice fitted) and the image point, in
     /// screen-oriented 0–1 slice coordinates, shown at the viewport centre.
     zoom2: f32,
@@ -84,6 +87,8 @@ impl Viewer {
             labels: Vec::new(),
             label_ids: Vec::new(),
             show_labels: true,
+            mma_session: None,
+            mma_json: None,
             zoom2: 1.0,
             centre2: [0.5; 2],
         };
@@ -111,6 +116,8 @@ impl Viewer {
     pub fn begin_load(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
         self.labels.clear();
         self.label_ids = Vec::new();
+        self.mma_session = None;
+        self.mma_json = None;
         self.vol = None;
         self.ready = false;
         self.r.free_volume();
@@ -273,6 +280,123 @@ impl Viewer {
 
     pub fn set_labels_visible(&mut self, on: bool) {
         self.show_labels = on;
+    }
+
+    // ---- in-browser connected MMA segmentation (Rust/WASM) -------------
+
+    /// Begin incremental connected MMA arterial tree segmentation on the loaded CT volume.
+    /// Drive it with `segment_mma_step()` until it returns 1.0, then read `mma_result_json()`.
+    pub fn begin_segment_mma(&mut self, scan_name: String) -> Result<(), JsValue> {
+        if !self.ready || self.vol.is_none() {
+            return Err(js("no volume loaded"));
+        }
+        self.mma_json = None;
+        self.mma_session = Some(mma_tree::session::MmaSession::new(
+            scan_name,
+            mma_tree::tree::ProximalMode::Auto,
+        ));
+        Ok(())
+    }
+
+    /// Advance in-browser MMA segmentation for up to ~16 ms; returns progress in [0, 1].
+    /// When it reaches 1.0, polylines and the 3D 1 mm tube highlight are uploaded to the GPU.
+    pub fn segment_mma_step(&mut self) -> Result<f32, JsValue> {
+        let t0 = js_sys::Date::now();
+        let mut p;
+        {
+            let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else {
+                return Err(js("no volume loaded"));
+            };
+            let Some(session) = self.mma_session.as_mut() else {
+                return Ok(1.0);
+            };
+            let grid = mma_tree::tree::FortranI16Grid {
+                data: &vol.data,
+                dims: vol.dims,
+                spacing: [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64],
+                affine: vol.affine,
+            };
+            loop {
+                p = session.step(&grid, 12).map_err(js)?;
+                if p >= 1.0 || js_sys::Date::now() - t0 > BUDGET_MS {
+                    break;
+                }
+            }
+        }
+        if p >= 1.0 {
+            let mut session = self.mma_session.take().unwrap();
+            if let Some(res) = session.take_result() {
+                let json = serde_json::to_string(&res.doc).map_err(js)?;
+                self.mma_json = Some(json);
+
+                // Rasterize 1 mm 3D MMA tube mask (ids 1=L, 2=R), preserving non-MMA labels (e.g. M1 ids 3/4)
+                let Some(vol) = self.vol.as_mut() else {
+                    return Ok(1.0);
+                };
+                let sp = [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64];
+                let tube = mma_tree::tree::rasterize_tube_mask(
+                    vol.dims,
+                    sp,
+                    &res.left_segments,
+                    &res.right_segments,
+                    1,
+                    2,
+                    true,
+                );
+                let mut ids = if self.label_ids.len() == tube.len() {
+                    let mut prev = std::mem::take(&mut self.label_ids);
+                    for v in &mut prev {
+                        if matches!(*v, 1 | 2 | 5 | 6) {
+                            *v = 0;
+                        }
+                    }
+                    prev
+                } else {
+                    vec![0u8; tube.len()]
+                };
+                for (dst, &t) in ids.iter_mut().zip(&tube) {
+                    if t != 0 && *dst == 0 {
+                        *dst = t;
+                    }
+                }
+                let [nx, ny, _] = vol.dims;
+                let g = vol.grid_dims;
+                let b = volume::BLOCK;
+                for (i, &_id) in ids.iter().enumerate().filter(|(_, &id)| id != 0) {
+                    let v = [i % nx, i / nx % ny, i / (nx * ny)];
+                    let lo = [0, 1, 2].map(|a| v[a].saturating_sub(1) / b);
+                    let hi = [0, 1, 2].map(|a| ((v[a] + 1) / b).min(g[a] - 1));
+                    for gz in lo[2]..=hi[2] {
+                        for gy in lo[1]..=hi[1] {
+                            for gx in lo[0]..=hi[0] {
+                                vol.grid[(gz * g[1] + gy) * g[0] + gx] = 3071;
+                            }
+                        }
+                    }
+                }
+                self.r.upload_grid(vol).map_err(js)?;
+                self.r.upload_labels(vol.dims, &ids).map_err(js)?;
+                self.label_ids = ids;
+                self.show_labels = true;
+            }
+        }
+        Ok(p)
+    }
+
+    /// Serialized `.mma.json` string produced by the last `segment_mma_step()` run.
+    pub fn mma_result_json(&self) -> Option<String> {
+        self.mma_json.clone()
+    }
+
+    /// Sorted list of non-zero label IDs currently loaded in the 3D label map.
+    pub fn labelmap_ids(&self) -> Vec<u32> {
+        let mut seen = [false; 256];
+        for &id in &self.label_ids {
+            if id != 0 {
+                seen[id as usize] = true;
+            }
+        }
+        (1..256u32).filter(|&i| seen[i as usize]).collect()
     }
 
     /// A voxel-space point in the 3D viewport: [x, y (CSS px), in_slab (0 / 1)], or

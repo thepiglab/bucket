@@ -63,10 +63,10 @@ def is_groove_trace(seg):
 
 
 def polyline_seed(doc, side, shape, spacing, groove_traces=False):
-    """Rasterise the side's segments; groove_traces selects bone-only groove traces or the rest."""
+    """Rasterise the side's segments; groove_traces=None selects all segments."""
     seed = np.zeros(shape, bool)
     for seg in doc['sides'].get(side, {}).get('segments', []):
-        if is_groove_trace(seg) != groove_traces:
+        if groove_traces is not None and is_groove_trace(seg) != groove_traces:
             continue
         p = np.asarray(seg['points'], float)
         for a, b in zip(p[:-1], p[1:]):
@@ -147,7 +147,9 @@ def main():
             out[tuple(slice(a, b) for a, b in zip(lo, hi))] = 0
         n_open = {k: int((out == i).sum()) for k, i in IDS.items()}
         for side, lab in IDS.items():
-            g = surface_strip(v, polyline_seed(doc, side, v.shape, spacing, groove_traces=True), spacing,
+            # Include all groove-traced lines (and connected-tree trunks where shallow)
+            use_all = 'Rooted Anisotropic Geodesic' in str(doc.get('method', ''))
+            g = surface_strip(v, polyline_seed(doc, side, v.shape, spacing, groove_traces=None if use_all else True), spacing,
                               STRIP_REG_MM if registered else STRIP_MM)
             out[g & (out == 0)] = lab
         out = np.flip(out, flips) if flips else out

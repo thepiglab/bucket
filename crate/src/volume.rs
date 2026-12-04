@@ -3,6 +3,7 @@
 pub struct Volume {
     pub dims: [usize; 3],
     pub spacing: [f32; 3],
+    pub affine: [[f64; 4]; 4],
     pub data: Vec<i16>,
     pub min: i16,
     pub max: i16,
@@ -18,7 +19,7 @@ pub const BLOCK: usize = 8;
 const CONTENT_MIN: i16 = -300;
 
 impl Volume {
-    pub fn new(dims: [usize; 3], spacing: [f32; 3], data: Vec<i16>) -> Volume {
+    pub fn new(dims: [usize; 3], spacing: [f32; 3], affine: [[f64; 4]; 4], data: Vec<i16>) -> Volume {
         let [nx, ny, nz] = dims;
         let g = [nx.div_ceil(BLOCK), ny.div_ceil(BLOCK), nz.div_ceil(BLOCK)];
         let mut grid = vec![i16::MIN; g[0] * g[1] * g[2]];
@@ -73,7 +74,7 @@ impl Volume {
             [c0.map(|v| v as f32), c1.map(|v| v as f32)]
         };
 
-        Volume { dims, spacing, data, min: lo, max: hi, grid_dims: g, grid, content }
+        Volume { dims, spacing, affine, data, min: lo, max: hi, grid_dims: g, grid, content }
     }
 
     #[inline]

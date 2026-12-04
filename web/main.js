@@ -27,7 +27,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, below: true, cap: true, help: true, labels: true,
+  scrub: false, set: 0, live: false, scan: null, below: true, cap: true, help: true, labels: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -161,13 +161,29 @@ const labelName = (id) => {
   return row ? `${row.name} ${row.side ?? ""}`.trim() : `label ${id}`;
 };
 
+const shortName = (id) => {
+  const row = table.get(id);
+  return row?.abbrev ? `${row.abbrev} ${row.side ?? ""}`.trim() : labelName(id);
+};
+
+// Transient status line in the 3D view (kept out of the way of the image, unlike #msg).
+let statusTimer = 0;
+function status(text, { error = false, hold = 0 } = {}) {
+  const el = $("status");
+  clearTimeout(statusTimer);
+  if (text) el.textContent = text;
+  el.classList.toggle("on", !!text);
+  el.classList.toggle("err", error);
+  if (text && hold) statusTimer = setTimeout(() => el.classList.remove("on"), hold);
+}
+
 let mapIds = []; // ids present in the loaded label map
 function setLabelmap(ids) {
   mapIds = ids;
   $("legend").replaceChildren(...ids.map((id) => {
     const li = document.createElement("li"), sw = document.createElement("i");
     sw.style.background = table.get(id)?.color ?? "#888";
-    li.append(sw, labelName(id));
+    li.append(sw, shortName(id));
     return li;
   }));
   labelState();
@@ -489,6 +505,8 @@ addEventListener("keydown", (e) => {
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") toggle("labels", !state.labels);
+  else if (k === "s") segmentMma();
+  else if (k === "a") setSet(state.live ? state.set : 1 - state.set);
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -546,6 +564,12 @@ async function load(getBytes, scan = {}) {
     viewer.begin_load(bytes);
     setLabels(null);
     setLabelmap([]);
+    mmaJson = null;
+    state.live = false;
+    $("mma").querySelector('[data-a="dl"]').hidden = true;
+    $("mma").querySelector('[data-a="run"]').disabled = true;
+    $("mma").querySelector('[data-a="run"]').textContent = "trace";
+    status("");
     state.n = 0;
     stage.classList.remove("ready");
     frame(0);
@@ -562,19 +586,10 @@ async function load(getBytes, scan = {}) {
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
     readout();
-    if (scan.lines) {
-      const doc = await fetch(scan.lines).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (!live()) return;
-      setLabels(parseLabels(doc, state.dims));
-      invalidate();
-    }
-    if (scan.labelmap) {
-      const map = await fetchBytes(scan.labelmap, () => {}).catch(() => null);
-      if (!live() || !map) return;
-      await yieldNow();
-      setLabelmap(Array.from(viewer.set_labelmap(map)));
-      invalidate();
-    }
+    state.scan = scan;
+    $("mma").querySelector('[data-a="run"]').disabled = false;
+    syncSets();
+    await loadLabels(scan, live);
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
   } finally {
@@ -582,12 +597,134 @@ async function load(getBytes, scan = {}) {
   }
 }
 
+// Annotation sets: a scan's own "lines" / "labelmap" are the "current" set. An optional
+// data/report/sets.json (not in the repo) adds a second set per scan file, for comparing
+// two annotations of the same scan; the header switch or key A flips between them.
+async function loadLabels(scan, live = () => true) {
+  const set = state.set === 1 && scan.alt ? scan.alt : scan;
+  setLabels(null);
+  viewer.clear_labelmap();
+  setLabelmap([]);
+  invalidate();
+  if (set.lines) {
+    const doc = await fetch(set.lines, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!live()) return;
+    setLabels(parseLabels(doc, state.dims));
+    invalidate();
+  }
+  if (set.labelmap) {
+    const map = await fetchBytes(set.labelmap, () => {}).catch(() => null);
+    if (!live() || !map) return;
+    await yieldNow();
+    setLabelmap(Array.from(viewer.set_labelmap(map)));
+    invalidate();
+  }
+}
+
+function syncSets() {
+  const alt = !!state.scan?.alt;
+  $("set").classList.toggle("na", !alt);
+  $("set").title = alt ? "key A · switch annotation set" : "no second annotation set for this scan";
+  for (const b of $("set").querySelectorAll("button")) b.classList.toggle("on", !state.live && +b.dataset.v === (alt ? state.set : 0));
+  if (state.live) $("set").title = "showing the MMA traced in the browser · click a set (or key A) to go back";
+}
+
+function setSet(v) {
+  if (!state.scan) return;
+  if (!state.scan.alt) v = 0;
+  if (v === state.set && !state.live) return;
+  state.set = v;
+  state.live = false;
+  mmaJson = null;
+  $("mma").querySelector('[data-a="dl"]').hidden = true;
+  if (!mmaBusy) $("mma").querySelector('[data-a="run"]').textContent = "trace";
+  status("");
+  syncSets();
+  const token = state.load;
+  loadLabels(state.scan, () => token === state.load && state.set === v);
+}
+
+// ---- in-browser connected MMA segmentation (Rust/WASM) ----
+
+let mmaJson = null;
+let mmaBusy = false;
+
+async function segmentMma() {
+  if (mmaBusy || !state.n) return;
+  const token = state.load;
+  const live = () => token === state.load;
+  const runBtn = $("mma").querySelector('[data-a="run"]');
+  const dlBtn = $("mma").querySelector('[data-a="dl"]');
+  mmaBusy = true;
+  runBtn.classList.add("busy");
+  runBtn.textContent = "tracing 0%";
+  dlBtn.hidden = true;
+  status("tracing the middle meningeal artery…");
+  progress(0.02);
+  const t0 = performance.now();
+  try {
+    const scanLabel = state.scan?.name || $("scan").selectedOptions[0]?.textContent || "scan";
+    viewer.begin_segment_mma(scanLabel);
+    for (let p = 0; p < 1;) {
+      await yieldNow();
+      if (!live()) return;
+      p = viewer.segment_mma_step();
+      progress(Math.max(0.02, p));
+      runBtn.textContent = `tracing ${Math.round(100 * Math.min(p, 0.99))}%`;
+    }
+    if (!live()) return;
+    const raw = viewer.mma_result_json();
+    if (!raw) throw new Error("no result");
+    mmaJson = raw;
+    const doc = JSON.parse(raw);
+    setLabels(parseLabels(doc, state.dims));
+    setLabelmap(Array.from(viewer.labelmap_ids()));
+    state.live = true;
+    syncSets();
+    if (!state.labels) toggle("labels", true);
+    else invalidate();
+    dlBtn.hidden = false;
+    const dt = ((performance.now() - t0) / 1000).toFixed(1);
+    const len = (side) => (doc.sides?.[side]?.segments ?? []).reduce((a, s) => a + (s.length_mm || 0), 0).toFixed(0);
+    status(`MMA traced in ${dt} s · left ${len("left")} mm · right ${len("right")} mm · A to go back`, { hold: 8000 });
+  } catch (err) {
+    if (live()) status(`MMA trace failed: ${err.message ?? err}`, { error: true, hold: 8000 });
+  } finally {
+    mmaBusy = false;
+    runBtn.classList.remove("busy");
+    runBtn.textContent = state.live && live() ? "retrace" : "trace";
+    if (live()) progress(null);
+  }
+}
+
+$("mma").addEventListener("click", (e) => {
+  const act = e.target.dataset.a;
+  if (act === "run") segmentMma();
+  else if (act === "dl" && mmaJson) {
+    const stem = (state.scan?.name || $("scan").selectedOptions[0]?.textContent || "scan").replace(/\s+/g, "_");
+    const a = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(new Blob([mmaJson], { type: "application/json" })),
+      download: `${stem}.mma.json`,
+    });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+});
+
 // ?data=<url>: list scans from another server's scans.json (tools/serve_data.py, usually
 // through an SSH tunnel). Paths in a scans.json resolve against the file they came from.
 const DATA = new URLSearchParams(location.search).get("data");
 const scansUrl = new URL("scans.json", DATA ? DATA.replace(/\/?$/, "/") : location.href).href;
 const scans = await fetch(scansUrl).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-for (const s of scans) for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
+const setsUrl = new URL("data/report/sets.json", scansUrl).href;
+const sets = await fetch(setsUrl, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+for (const s of scans) {
+  const alt = sets?.scans?.[s.file];
+  if (alt) s.alt = Object.fromEntries(["lines", "labelmap"].filter((k) => alt[k]).map((k) => [k, new URL(alt[k], setsUrl.replace(/data\/report\/sets\.json$/, "")).href]));
+  for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
+}
+if (sets?.name) $("set").querySelector('[data-v="1"]').textContent = sets.name;
+$("set").addEventListener("click", (e) => e.target.dataset.v && setSet(+e.target.dataset.v));
 $("scan").append(...scans.map((s) => new Option(s.name, s.file)));
 const loadScan = (s) => load((p) => fetchBytes(s.file, p), s);
 $("scan").addEventListener("change", (e) => { const s = scans.find((s) => s.file === e.target.value); e.target.blur(); if (s) loadScan(s); });
@@ -600,7 +737,7 @@ addEventListener("drop", (e) => {
   const opt = new Option(file.name.replace(/\.nii(\.gz)?$/, ""), "", true, true);
   opt.disabled = true;
   $("scan").append(opt);
-  load(async () => new Uint8Array(await file.arrayBuffer()));
+  load(async () => new Uint8Array(await file.arrayBuffer()), { name: file.name.replace(/\.nii(\.gz)?$/, "") });
 });
 
 layout();

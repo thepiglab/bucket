@@ -19,6 +19,7 @@ pub struct Loader {
     inter: f32,
     out_dims: [usize; 3],
     spacing: [f32; 3],
+    can_affine: [[f64; 4]; 4],
     stride: [isize; 3],
     base: isize,
     data: Vec<i16>,
@@ -82,15 +83,17 @@ impl Loader {
             inter = 0.0;
         }
 
-        // Voxel → world (RAS+ mm) rotation/scale, m[world][voxel].
+        // Voxel → world (RAS+ mm) rotation/scale, m[world][voxel], plus translation t[world].
         let pix = [f32_at(80), f32_at(84), f32_at(88)];
         let mut m = [[0f32; 3]; 3];
+        let mut t_orig = [0f64; 3];
         if i16_at(254) > 0 {
             for a in 0..3 {
                 m[0][a] = f32_at(280 + 4 * a);
                 m[1][a] = f32_at(296 + 4 * a);
                 m[2][a] = f32_at(312 + 4 * a);
             }
+            t_orig = [f32_at(292) as f64, f32_at(308) as f64, f32_at(324) as f64];
         } else if i16_at(252) > 0 {
             let (b, c, d) = (f32_at(256), f32_at(260), f32_at(264));
             let a = (1.0 - b * b - c * c - d * d).max(0.0).sqrt();
@@ -106,6 +109,7 @@ impl Loader {
                     m[w][v] = r[w][v] * s[v];
                 }
             }
+            t_orig = [f32_at(268) as f64, f32_at(272) as f64, f32_at(276) as f64];
         }
         let norm = |m: &[[f32; 3]; 3], a: usize| {
             (m[0][a] * m[0][a] + m[1][a] * m[1][a] + m[2][a] * m[2][a]).sqrt()
@@ -116,6 +120,7 @@ impl Loader {
         });
         if !valid {
             m = [[0.0; 3]; 3];
+            t_orig = [0.0; 3];
             for a in 0..3 {
                 m[a][a] = if pix[a].is_finite() && pix[a].abs() > 1e-6 { pix[a].abs() } else { 1.0 };
             }
@@ -160,6 +165,34 @@ impl Loader {
             }
         }
 
+        let mut orig_aff = [[0.0f64; 4]; 4];
+        orig_aff[3][3] = 1.0;
+        for w in 0..3 {
+            for a in 0..3 {
+                orig_aff[w][a] = m[w][a] as f64;
+            }
+            orig_aff[w][3] = t_orig[w];
+        }
+        let mut t_can = [[0.0f64; 4]; 4];
+        t_can[3][3] = 1.0;
+        for a in 0..3 {
+            let w = world_of[a];
+            t_can[a][w] = sign[a] as f64;
+            if sign[a] < 0 {
+                t_can[a][3] = (src_dims[a] - 1) as f64;
+            }
+        }
+        let mut can_affine = [[0.0f64; 4]; 4];
+        for i in 0..4 {
+            for j in 0..4 {
+                let mut s = 0.0;
+                for k in 0..4 {
+                    s += orig_aff[i][k] * t_can[k][j];
+                }
+                can_affine[i][j] = s;
+            }
+        }
+
         let vox_offset = f32_at(108);
         let skip = if vox_offset.is_finite() && vox_offset > 348.0 { vox_offset as u64 - 348 } else { 4 };
         io::copy(&mut (&mut src).take(skip), &mut io::sink()).map_err(|e| e.to_string())?;
@@ -175,6 +208,7 @@ impl Loader {
             inter,
             out_dims,
             spacing,
+            can_affine,
             stride,
             base,
             data: vec![0i16; nx * ny * nz],
@@ -245,6 +279,6 @@ impl Loader {
     }
 
     pub fn finish(self) -> Volume {
-        Volume::new(self.out_dims, self.spacing, self.data)
+        Volume::new(self.out_dims, self.spacing, self.can_affine, self.data)
     }
 }

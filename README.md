@@ -63,6 +63,8 @@ python3 -m http.server 8173 --directory web  # http://localhost:8173
 | | double-click | reset zoom |
 | anywhere | `H` | help overlay |
 | | `M` | anatomical labels on / off |
+| | `S` | trace the MMA on the loaded scan, in the browser |
+| | `A` | switch annotation set (if `web/data/report/sets.json` adds a second one); go back after a trace |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -119,14 +121,14 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` t
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
-| 1 / 2 | middle meningeal artery, L / R | cyan | all four | polylines traced on the CTA (vessel, or its groove on the inner table), drawn as a 1 mm tube; copied to the NCCT by registration |
+| 1 / 2 | middle meningeal artery, L / R | cyan | all four | one connected tree per side, traced automatically on the CTA by `tools/mma` (grooves on the inner table), drawn as a 1 mm tube; copied to the NCCT by registration |
 | 3 / 4 | precentral gyrus (M1), L / R | pink / violet | all four | central + precentral sulcus traced on the NCCT, filled to the cortical ribbon, registered to the CTA |
-| 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along groove-traced lines |
+| 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
 
-| scan | MMA | M1 (NCCT slices) | groove voxels, CTA |
-|---|---|---|---|
-| 0188 | frontal branch both sides, parietal branches both sides | 48–66 both sides | L 157 / R 1,684 |
-| 0189 | frontal branch both sides, parietal branches both sides | L 60–69, R 56–69 | L 1,942 / R 1,229 |
+| scan | MMA tree, L / R | M1 (NCCT slices) |
+|---|---|---|
+| 0188 | 63 segments, 1,174 mm / 47 segments, 1,040 mm | 48–66 both sides |
+| 0189 | 57 segments, 1,224 mm / 69 segments, 1,302 mm | L 60–69, R 56–69 |
 
 ```
 web/scans.json        "lines": labels/<scan>.mma.json     MMA polylines (RAS+ voxel indices)
@@ -139,12 +141,28 @@ web/labels/*.mma.json       --mma_groove.py-----> <scan>_labels_groove (ids 5/6)
 both + MMA tube             --merge_labels.py---> <scan>_labels.nii.gz
 ```
 
-Not labelled: the MMA from the foramen spinosum to the pterion, and M1 below the listed slices
-(the lateral face area). Parietal MMA branches follow shallow grooves with no vessel confirmed,
-and two frontal lines cross or run beside a suture; each segment's `basis` says how it was traced.
-The groove strip marks where a groove was traced, not a measured volume.
-These are a visualisation aid, traced semi-automatically, not a clinical annotation.
-The scripts need `numpy scipy scikit-image nibabel`.
+The MMA tree is fully automatic and has not been checked by an expert: it follows vascular
+grooves on the inner table, so it can pick up venous grooves, and its proximal trunk
+(foramen spinosum to pterion) is a best path, not a confirmed vessel. M1 is not labelled below
+the listed slices (the lateral face area). The groove strip marks where a line was traced,
+not a measured volume. These are a visualisation aid, not a clinical annotation.
+The Python scripts need `numpy scipy scikit-image nibabel`.
+
+### Tracing the MMA
+
+```
+            tools/mma  (Rust: mma_tree)
+           /                          \
+   mma-tree CLI                 web/pkg (WASM)
+   batch over scans             `S` / "mma trace" in the viewer
+   -> <scan>.mma.json           -> lines + tube on the loaded scan, "save" downloads .mma.json
+```
+
+| run | command |
+|---|---|
+| in the browser | load or drop a scan, press `S` (a few seconds) |
+| one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` |
+| many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` |
 
 ### More scans
 
@@ -291,8 +309,9 @@ On a cluster, run the server inside a job on a compute node and tunnel through t
 | `web/data/` | demo dataset (4 scans + label maps) |
 | `web/labels/` | label table, MMA polylines |
 | `tools/` | ISLES'24 fetch / download, remote data server |
-| `tools/m1/`, `tools/mma/` | labelling scripts and annotations |
-| `tools/slurm/` | Slurm jobs: download array, data server |
+| `tools/m1/` | labelling scripts and annotations |
+| `tools/mma/` | MMA tree tracer (Rust library + CLI, also built into the viewer) |
+| `tools/slurm/` | Slurm jobs: download array, data server, MMA tracing |
 | `data/` | full datasets (ignored) |
 | `docs/` | README images (WebP) |
 
