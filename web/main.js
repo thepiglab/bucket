@@ -27,7 +27,7 @@ window.viewer = viewer; // for the console
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, scan: null, below: true, cap: true, help: true, labels: true,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, scan: null, below: true, cap: true, help: true, labels: true, gap: true,
   level: 40, width: 80,
   load: 0,
 };
@@ -155,6 +155,13 @@ const lut = new Uint8Array(1024);
     lut.set([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), 4 * row.id);
   }
 }
+// Closest approach of the artery to the motor cortex: one report per motor cortex method.
+let gaps = {}, gapSel = null;
+const GAP_MODES = [["ai", "network"], ["cl", "classical"]];
+const GAP_SIDES = [["left", "L"], ["right", "R"]];
+const gapMid = (s) => s.mma_voxel.map((v, i) => 0.5 * (v + s.m1_voxel[i]));
+const gapShown = (mode) => state.labels && state.gap && state.vis.mma && state.vis[mode];
+const gapList = () => GAP_MODES.flatMap(([mode, name]) => GAP_SIDES.filter(([side]) => gaps[mode]?.[side]).map(([side, tag]) => ({ mode, name, side, tag, s: gaps[mode][side] })));
 // Which results are drawn. Each tool owns label ids: the MMA tracer 1, 2 (and the stored
 // groove maps 5, 6), the network motor cortex 3, 4, the classical one 7, 8; 9, 10 are voxels
 // both motor cortex methods marked. `state.labels` is the master switch (key M).
@@ -173,6 +180,7 @@ function applyShow() {
   viewer.set_labels(linesShown() ? lineData : new Float32Array(0));
   for (const li of $("legend").children) li.hidden = !shown(+li.dataset.id);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
+  drawGaps();
 }
 const labelName = (id) => {
   const row = table.get(id);
@@ -307,6 +315,115 @@ function placeLabels() {
   }
   for (let i = nTag; i < pool.tag.length; i++) pool.tag[i].hidden = true;
   for (let i = nMark; i < pool.xm.length; i++) pool.xm[i].hidden = true;
+  placeGaps2d();
+}
+
+// ---- closest approach of the MMA to the motor cortex ----
+// The Rust core returns, per motor cortex method and side, the shortest distance in mm
+// between the traced artery and the cortex mask, with the two points it runs between.
+// Drawn in gold: a line across the gap and a reticle around it (3D), a ring on the slice.
+function measureGaps() {
+  gaps = {};
+  if (state.n) for (const [mode] of GAP_MODES) {
+    try {
+      const raw = viewer.mma_m1_distance(mode);
+      const rep = raw && raw !== "null" ? JSON.parse(raw) : null;
+      if (rep && (rep.left || rep.right)) gaps[mode] = rep;
+    } catch {}
+  }
+  if (gapSel && !gaps[gapSel.mode]?.[gapSel.side]) gapSel = null;
+  $("gaps").replaceChildren(...GAP_MODES.filter(([mode]) => gaps[mode]).flatMap(([mode, name]) => {
+    const nm = Object.assign(document.createElement("span"), { className: "gm", textContent: name });
+    const vals = Object.assign(document.createElement("span"), { className: "gv" });
+    nm.dataset.m = vals.dataset.m = mode;
+    for (const [side, tag] of GAP_SIDES) {
+      const s = gaps[mode][side];
+      if (!s) continue;
+      const b = Object.assign(document.createElement("button"), { textContent: `${tag} ${s.min_dist_mm.toFixed(1)}`, title: `${gapText(mode, name, side, s)}\nclick to go there` });
+      Object.assign(b.dataset, { a: "gap", m: mode, s: side });
+      vals.append(b);
+    }
+    vals.append("mm");
+    return [nm, vals];
+  }));
+  drawGaps();
+}
+
+function gapText(mode, name, side, s) {
+  const where = s.segment_name || (s.division && `${s.division} branch`);
+  return `${side} mma to m1 (${name}): ${s.contact ? "touching" : `${s.min_dist_mm.toFixed(2)} mm`}${where ? ` at ${where}` : ""} · ${s.mma_within_5mm_mm.toFixed(0)} mm of artery within 5 mm, ${s.mma_within_10mm_mm.toFixed(0)} within 10`;
+}
+
+function drawGaps() {
+  const out = [];
+  for (const { mode, s } of gapList()) {
+    if (!gapShown(mode)) continue;
+    out.push(...s.mma_voxel, ...s.m1_voxel);
+    const c = gapMid(s);
+    for (let a = 0; a < 3; a++) for (const sign of [-1, 1]) {
+      const p0 = c.slice(), p1 = c.slice(), mm = sign / Math.max(state.spacing[a], 0.1);
+      p0[a] += 3 * mm; p1[a] += 8 * mm;
+      out.push(...p0, ...p1);
+    }
+  }
+  viewer.set_measure_lines(new Float32Array(out));
+  $("gap").classList.toggle("off", !(state.labels && state.gap));
+  $("gap").classList.toggle("done", gapList().length > 0);
+  for (const el of $("gaps").children) el.classList.toggle("off", !gapShown(el.dataset.m));
+  for (const b of $("gaps").querySelectorAll("button")) b.classList.toggle("sel", gapSel?.mode === b.dataset.m && gapSel?.side === b.dataset.s);
+}
+
+// Show one measurement: switch on what it runs between and move the slice onto it.
+function goGap(mode, side) {
+  const s = gaps[mode]?.[side];
+  if (!s) return;
+  gapSel = { mode, side };
+  state.gap = state.vis.mma = state.vis[mode] = true;
+  if (!state.labels) toggle("labels", true);
+  else applyShow();
+  setSlice(gapMid(s)[state.axis], true);
+  invalidate();
+  status(gapText(mode, GAP_MODES.find(([m]) => m === mode)[1], side, s), { hold: 12000 });
+}
+
+// The measure button: run whatever is still missing, then go to the tightest spot.
+async function measure() {
+  if (toolBusy || !state.n) return;
+  const token = state.load;
+  if (!lineData.length && !(await runTool("mma"))) return;
+  if (token !== state.load) return;
+  if (!mapIds.some((id) => (id >= 3 && id <= 4) || (id >= 7 && id <= 10)) && !(await runTool("ai"))) return;
+  if (token !== state.load) return;
+  const all = gapList();
+  if (!all.length) return status("nothing to measure: no artery or no motor cortex was found", { error: true, hold: 8000 });
+  const best = all.reduce((a, b) => (b.s.min_dist_mm < a.s.min_dist_mm ? b : a));
+  goGap(best.mode, best.side);
+}
+
+function placeGaps2d() {
+  const svg = $("meas2d"), ns = "http://www.w3.org/2000/svg", a = state.axis;
+  const el = (tag, attrs, text) => {
+    const n = document.createElementNS(ns, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text) n.textContent = text;
+    return n;
+  };
+  const near = gapList().filter(({ mode, s }) => gapShown(mode) && Math.abs(gapMid(s)[a] - state.k) * state.spacing[a] <= 3);
+  const both = new Set(near.map((g) => g.mode)).size > 1;
+  const nodes = [];
+  for (const { mode, name, side, s } of near) {
+    const q1 = viewer.slice_point(...s.mma_voxel), q2 = viewer.slice_point(...s.m1_voxel);
+    if (!q1.length || !q2.length) continue;
+    const [x, y] = [0.5 * (q1[0] + q2[0]), 0.5 * (q1[1] + q2[1])];
+    const g = el("g", gapSel?.mode === mode && gapSel?.side === side ? { class: "sel" } : {});
+    g.append(
+      el("circle", { cx: x, cy: y, r: 12 }),
+      el("line", { x1: q1[0], y1: q1[1], x2: q2[0], y2: q2[1] }),
+      el("text", { x, y: y + (both && mode === "cl" ? 40 : 27), "text-anchor": "middle" }, `${s.min_dist_mm.toFixed(1)} mm${both ? ` ${name}` : ""}`),
+    );
+    nodes.push(g);
+  }
+  if (nodes.length || svg.childNodes.length) svg.replaceChildren(...nodes);
 }
 
 function invalidate() {
@@ -633,7 +750,11 @@ async function loadLabels(scan, live = () => true) {
   if (set.lines) {
     const doc = await fetch(set.lines, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!live()) return;
+    if (doc) {
+      try { viewer.set_mma_json(JSON.stringify(doc)); } catch {}
+    }
     setLabels(parseLabels(doc, state.dims));
+    measureGaps();
     invalidate();
   }
   if (set.labelmap) {
@@ -641,6 +762,7 @@ async function loadLabels(scan, live = () => true) {
     if (!live() || !map) return;
     await yieldNow();
     setLabelmap(Array.from(viewer.set_labelmap(map)));
+    measureGaps();
     invalidate();
   }
 }
@@ -705,6 +827,8 @@ function resetTools() {
   }
   for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
   $("cmp").hidden = true;
+  gapSel = null;
+  measureGaps();
 }
 
 let toolBusy = false;
@@ -743,6 +867,8 @@ async function runTool(id) {
     const d = viewer.m1_agreement();
     $("cmp").hidden = !(d >= 0 && toolRow("ai").classList.contains("done") && toolRow("cl").classList.contains("done"));
     $("cmp").textContent = `network vs classical · Dice ${d.toFixed(2)}`;
+    measureGaps();
+    invalidate();
     status(res.note, { hold: 12000 });
     return true;
   } catch (err) {
@@ -783,6 +909,12 @@ $("tools").addEventListener("click", (e) => {
   if (act === "run") runTool(id);
   else if (act === "all") runAll();
   else if (act === "solo") soloM1(id);
+  else if (act === "measure") measure();
+  else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
+  else if (act === "gapvis") {
+    if (!state.labels) { state.gap = true; toggle("labels", true); }
+    else { state.gap = !state.gap; applyShow(); invalidate(); }
+  }
   else if (act === "vis") {
     // with labels switched off (key M), a dot switches them back on with just this row
     if (!state.labels) { for (const t of Object.keys(state.vis)) state.vis[t] = t === id; toggle("labels", true); }

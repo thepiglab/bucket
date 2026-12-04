@@ -206,15 +206,20 @@ pub struct VascularField {
     pub px_mm: f64,
 }
 
-#[derive(Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SegmentJson {
+    #[cfg_attr(feature = "serde", serde(default))]
     pub name: String,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub division: String,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub strahler_order: u32,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub downstream_mm: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub length_mm: f64,
+    #[cfg_attr(feature = "serde", serde(default))]
     pub basis: String,
     pub points: Vec<[f64; 3]>,
 }

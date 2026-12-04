@@ -4,6 +4,7 @@
 //! - Browser WASM builds (`default-features = false, features = ["serde"]`): zero-copy over
 //!   in-memory `i16` CT volumes with incremental non-blocking `MmaSession` stepping.
 
+pub mod distance;
 pub mod img;
 pub mod m1;
 pub mod m1_classical;

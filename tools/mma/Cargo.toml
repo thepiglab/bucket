@@ -24,6 +24,11 @@ name = "m1-classical-seg"
 path = "src/bin/m1_classical_seg.rs"
 required-features = ["cli"]
 
+[[bin]]
+name = "mma-m1-dist"
+path = "src/bin/mma_m1_dist.rs"
+required-features = ["cli"]
+
 [features]
 default = ["cli"]
 cli = ["parallel", "serde", "dep:flate2", "dep:glob", "dep:png", "dep:serde_json"]

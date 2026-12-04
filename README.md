@@ -74,6 +74,8 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
 | | `run all` | run all three; with both motor cortex results it shows their Dice |
+| | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
+| | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -344,6 +346,27 @@ What it cannot do, and where it fails:
   3 cm defect the mask kept a Dice of 0.90 to 0.96 with the mask of the intact scan.
 - The mask is a strip of tissue, not a surface: sulcal CSF is cut out at the scan's own
   resolution, which on 2 to 5 mm slices is coarse.
+
+### Measuring the artery to the motor cortex
+
+With a trace and a motor cortex result on screen, the `mma ↔ m1` row of the tools panel gives the
+shortest distance between the two on each side, one line per motor cortex method. `measure` runs
+whatever is missing (the trace, then the network) and moves the slice to the tightest spot; click any
+number to go to that one. The spot is drawn in gold: a line across the gap inside a reticle in the 3D
+view, a ring with the distance on the slice. The status line adds the artery branch and how much of the
+artery runs within 5 and 10 mm of the cortex.
+
+| | |
+|---|---|
+| what is measured | shortest straight line, in mm, from the traced artery centreline to any voxel of the motor cortex mask of the same side |
+| how | cortex surface voxels in a bounding-volume tree, exact point-to-segment distance per artery piece (`tools/mma/src/distance.rs`); checked against brute force in a unit test |
+| time | about 20 ms per method in the browser (0188 CTA, 512 × 512 × 451) |
+| scans on disk | `cd tools/mma && cargo run --release --bin mma-m1-dist -- --scan <scan>.nii.gz --m1-weights ../../web/models/m1_unet3d_f16.bin --out dist.json` |
+
+On the four demo scans the distances are 0.2 to 2.2 mm, about the size of a voxel and of the motor cortex
+masks' own error (1.3 mm against the MRI reference), and the two methods disagree by up to 1.4 mm on
+the same scan. Read them as "the artery runs on the bone right over this part of the cortex", and use the
+length within 5 or 10 mm when comparing scans.
 
 ### More scans
 

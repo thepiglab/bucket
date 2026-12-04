@@ -49,12 +49,16 @@ pub struct Viewer {
     r2: [f32; 4],
     /// Label polylines as a line list (xyz pairs) in canonical voxel indices.
     labels: Vec<f32>,
+    /// Shortest-distance measurement caliper lines (xyz pairs) in canonical voxel indices.
+    measure: Vec<f32>,
     /// Label id per voxel on the volume's grid; empty when no label map is loaded.
     label_ids: Vec<u8>,
     show_labels: bool,
-    /// Incremental in-browser MMA segmentation session and serialized `.mma.json` result.
+    /// Incremental in-browser MMA segmentation session, serialized JSON, and parsed segments.
     mma_session: Option<mma_tree::session::MmaSession>,
     mma_json: Option<String>,
+    mma_left: Vec<mma_tree::tree::SegmentJson>,
+    mma_right: Vec<mma_tree::tree::SegmentJson>,
     /// Motor cortex (M1) network weights, the running session and the last volumes (cm3, left / right).
     m1_weights: Option<mma_tree::m1::M1Weights>,
     m1_session: Option<mma_tree::m1::M1Session>,
@@ -93,10 +97,13 @@ impl Viewer {
             r3: [0.0; 4],
             r2: [0.0; 4],
             labels: Vec::new(),
+            measure: Vec::new(),
             label_ids: Vec::new(),
             show_labels: true,
             mma_session: None,
             mma_json: None,
+            mma_left: Vec::new(),
+            mma_right: Vec::new(),
             m1_weights: None,
             m1_session: None,
             m1_cm3: [0.0; 3],
@@ -129,9 +136,12 @@ impl Viewer {
     /// Start loading a .nii / .nii.gz file. Drive it with `load_step`.
     pub fn begin_load(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
         self.labels.clear();
+        self.measure.clear();
         self.label_ids = Vec::new();
         self.mma_session = None;
         self.mma_json = None;
+        self.mma_left.clear();
+        self.mma_right.clear();
         self.m1_session = None;
         self.m1_cm3 = [0.0; 3];
         self.m1_classical_session = None;
@@ -247,6 +257,60 @@ impl Viewer {
         self.labels.truncate(self.labels.len() / 6 * 6);
     }
 
+    /// Shortest-distance measurement caliper lines (xyz pairs in canonical voxel indices).
+    pub fn set_measure_lines(&mut self, lines: Vec<f32>) {
+        self.measure = lines;
+        self.measure.truncate(self.measure.len() / 6 * 6);
+    }
+
+    /// Register a preloaded `.mma.json` document so exact MMA <-> M1 least-distance queries
+    /// work immediately without re-running the in-browser MMA tracer. Pass empty string to clear.
+    pub fn set_mma_json(&mut self, json: String) -> Result<(), JsValue> {
+        if json.trim().is_empty() {
+            self.mma_left.clear();
+            self.mma_right.clear();
+            return Ok(());
+        }
+        let doc: mma_tree::distance::ParsedMmaDoc = serde_json::from_str(&json).map_err(js)?;
+        self.mma_left = doc.left_segments().to_vec();
+        self.mma_right = doc.right_segments().to_vec();
+        Ok(())
+    }
+
+    /// Compute the exact bilateral least 3D Euclidean distance (mm) between the loaded/traced
+    /// MMA arterial tree and the segmented Motor Cortex (M1) mask using our 3D BVH solver.
+    /// `mode`: `"ai"` (ML network M1), `"cl"` (classical M1), or `"any"` (union of both).
+    pub fn mma_m1_distance(&self, mode: &str) -> Result<String, JsValue> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else {
+            return Err(js("no volume loaded"));
+        };
+        if self.label_ids.len() != vol.dims[0] * vol.dims[1] * vol.dims[2] {
+            return Ok("null".to_string());
+        }
+        if self.mma_left.is_empty() && self.mma_right.is_empty() {
+            return Ok("null".to_string());
+        }
+        let (l_ids, r_ids): (&[u8], &[u8]) = match mode {
+            "ai" => (&[3, 9], &[4, 10]),
+            "cl" => (&[7, 9], &[8, 10]),
+            _ => (&[3, 7, 9], &[4, 8, 10]),
+        };
+        let rep = mma_tree::distance::compute_mma_m1_distance(
+            &self.mma_left,
+            &self.mma_right,
+            &self.label_ids,
+            vol.dims,
+            true,
+            &vol.affine,
+            l_ids,
+            r_ids,
+        );
+        if rep.left.is_none() && rep.right.is_none() {
+            return Ok("null".to_string());
+        }
+        serde_json::to_string(&rep).map_err(js)
+    }
+
     /// Load an integer label map (.nii / .nii.gz, ids 0–255, 0 = background) that lies
     /// on the loaded volume's grid. Returns the ids present. Blocks while decoding.
     pub fn set_labelmap(&mut self, bytes: Vec<u8>) -> Result<Vec<u32>, JsValue> {
@@ -346,6 +410,8 @@ impl Viewer {
             if let Some(res) = session.take_result() {
                 let json = serde_json::to_string(&res.doc).map_err(js)?;
                 self.mma_json = Some(json);
+                self.mma_left = res.left_segments.clone();
+                self.mma_right = res.right_segments.clone();
 
                 // Rasterize 1 mm 3D MMA tube mask (ids 1=L, 2=R), preserving non-MMA labels (e.g. M1 ids 3/4)
                 let Some(vol) = self.vol.as_mut() else {
@@ -825,10 +891,11 @@ impl Viewer {
             cut: &[],
             label_out: &[],
             label_in: &[],
+            measure: &[],
             basis: b,
         };
         let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
-        let (mut lab_out, mut lab_in) = (vec![], vec![]);
+        let (mut lab_out, mut lab_in, mut meas) = (vec![], vec![], vec![]);
 
         if let Some(vol) = self.vol.as_ref().filter(|_| self.ready) {
             let b = &frame.basis;
@@ -892,6 +959,11 @@ impl Viewer {
                     dst.extend_from_slice(&self.world(vol, p0));
                     dst.extend_from_slice(&self.world(vol, p1));
                 }
+                for seg in self.measure.chunks_exact(6) {
+                    let (p0, p1) = ([seg[0], seg[1], seg[2]], [seg[3], seg[4], seg[5]]);
+                    meas.extend_from_slice(&self.world(vol, p0));
+                    meas.extend_from_slice(&self.world(vol, p1));
+                }
             }
             frame.vol = Some(vol);
         }
@@ -901,6 +973,7 @@ impl Viewer {
         frame.cut = &cut;
         frame.label_out = &lab_out;
         frame.label_in = &lab_in;
+        frame.measure = &meas;
         self.r.draw(&frame);
     }
 }

@@ -18,6 +18,8 @@ const CUT_COLOR: [f32; 4] = [0.95, 0.70, 0.18, 1.0];
 /// Anatomical label polylines: inside the shown slab, and the part cut away.
 const LABEL_COLOR: [f32; 4] = [0.25, 0.92, 0.85, 1.0];
 const LABEL_DIM: [f32; 4] = [0.13, 0.42, 0.40, 1.0];
+/// Shortest-distance MMA <-> M1 surgical caliper line.
+const MEASURE_COLOR: [f32; 4] = [1.0, 0.86, 0.22, 1.0];
 
 struct Prog {
     p: WebGlProgram,
@@ -105,6 +107,8 @@ pub struct Frame<'a> {
     /// Label polylines as world-space line lists: outside / inside the shown slab.
     pub label_out: &'a [f32],
     pub label_in: &'a [f32],
+    /// Shortest-distance measurement caliper lines (world-space xyz pairs).
+    pub measure: &'a [f32],
 }
 
 pub struct Renderer {
@@ -416,7 +420,7 @@ impl Renderer {
             gl.scissor(x3, y3, w3, h3);
 
             self.verts.clear();
-            for part in [f.box_back, f.box_front, f.cut, f.label_out, f.label_in] {
+            for part in [f.box_back, f.box_front, f.cut, f.label_out, f.label_in, f.measure] {
                 self.verts.extend_from_slice(part);
             }
             gl.bind_vertex_array(Some(&self.line_vao));
@@ -448,6 +452,7 @@ impl Renderer {
             let px = [2.0 / w3 as f32, 2.0 / h3 as f32];
             self.thick_lines(&mut first, f.label_out, LABEL_DIM, px);
             self.thick_lines(&mut first, f.label_in, LABEL_COLOR, px);
+            self.thick_lines(&mut first, f.measure, MEASURE_COLOR, px);
         }
 
         // Slice viewport.

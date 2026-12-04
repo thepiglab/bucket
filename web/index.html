@@ -55,6 +55,11 @@
         <button data-a="run" title="find the motor cortex by registration, no neural network">find</button><output></output>
       </div>
       <button class="all" data-a="all" title="run all three">run all</button><output id="cmp" hidden></output>
+      <div id="gap">
+        <button class="dot" data-a="gapvis" title="show / hide the measurement"></button><span>mma ↔ m1</span>
+        <button data-a="measure" title="closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot">measure</button>
+      </div>
+      <div id="gaps"></div>
     </div>
     <dl class="help">
       <dt>space</dt><dd>scrub slice with the cursor</dd>
@@ -80,6 +85,7 @@
     <div id="mark"><i></i><span></span></div>
   </div>
   <section id="v2">
+    <svg id="meas2d" aria-hidden="true"></svg>
     <span class="o t">A</span><span class="o b">P</span><span class="o l">R</span><span class="o r">L</span>
     <dl class="help">
       <dt>wheel</dt><dd>step slice</dd>
