@@ -69,7 +69,7 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |
 | anywhere | `H` | help overlay |
-| | `M` | labels on / off |
+| | `M` | cycle labels: MMA only / M1 network only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
@@ -126,7 +126,7 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` switches them all on or off; the dots in the tools panel show or hide one result.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|

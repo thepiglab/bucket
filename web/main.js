@@ -209,6 +209,18 @@ function setLabelmap(ids) {
   labelState();
 }
 
+// Key M steps through what is drawn: only the artery, only the network motor cortex, only
+// the classical one, everything, nothing. A state the dots set by hand counts as "all".
+const CYCLE = [["mma", "mma only"], ["ai", "m1 network only"], ["cl", "m1 classical only"], ["all", "all labels"], ["none", "labels off"]];
+function cycleLabels() {
+  const on = Object.keys(state.vis).filter((t) => state.vis[t]);
+  const now = !state.labels ? "none" : on.length === 1 ? on[0] : "all";
+  const [next, text] = CYCLE[(CYCLE.findIndex(([k]) => k === now) + 1) % CYCLE.length];
+  if (next !== "none") for (const t of Object.keys(state.vis)) state.vis[t] = next === "all" || next === t;
+  toggle("labels", next !== "none");
+  status(text, { hold: 1500 });
+}
+
 function labelState() {
   $("legend").hidden = !state.labels;
 }
@@ -526,7 +538,7 @@ addEventListener("keydown", (e) => {
   else if (k === " ") toggle("scrub", !state.scrub);
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
-  else if (k === "m") toggle("labels", !state.labels);
+  else if (k === "m") cycleLabels();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
