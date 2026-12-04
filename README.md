@@ -7,9 +7,16 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 ## Quick start
 
 ```sh
-./build.sh                                   # crate/ → web/pkg/
-python3 -m http.server 8173 --directory web  # http://localhost:8173
+./run.sh        # build, serve on http://localhost:8173 and open it
 ```
+
+| command | does |
+|---|---|
+| `./run.sh` | build, serve, open the page in your browser |
+| `./run.sh --no-build` | serve and open without rebuilding |
+| `PORT=9000 ./run.sh` | use another port |
+| `./build.sh` | build only: `crate/` + `tools/mma/` → `web/pkg/` |
+| `tools/dev_server.py` | serve only (caching off, so a rebuild shows on reload) |
 
 | needs | for |
 |---|---|
