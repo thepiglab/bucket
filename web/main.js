@@ -635,7 +635,6 @@ async function loadLabels(scan, live = () => true) {
     setLabelmap(Array.from(viewer.set_labelmap(map)));
     invalidate();
   }
-  storedRows(live);
 }
 
 // ---- tools panel: the MMA tracer and the two motor cortex finders (Rust/WASM) ----
@@ -694,25 +693,10 @@ function resetTools() {
   for (const row of $("tools").querySelectorAll(".tool")) {
     row.classList.remove("done", "miss");
     row.querySelector("output").textContent = "";
-    row.querySelector("output").title = "";
     row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
   }
   for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
   $("cmp").hidden = true;
-}
-
-// Rows whose result came with the scan (label files) say so until the tool is run.
-function storedRows(live = () => true) {
-  if (!live()) return;
-  const has = { mma: !!labels || mapIds.some((id) => id <= 2), ai: mapIds.some((id) => id === 3 || id === 4) };
-  for (const [id, yes] of Object.entries(has)) {
-    const row = toolRow(id);
-    if (yes && !row.classList.contains("done")) {
-      const out = row.querySelector("output");
-      out.textContent = "saved labels";
-      out.title = "drawn from the label files stored with this scan, not computed in this session · run the tool to replace them";
-    }
-  }
 }
 
 let toolBusy = false;
@@ -745,7 +729,6 @@ async function runTool(id) {
     if (!state.labels) toggle("labels", true);
     else { applyShow(); invalidate(); }
     out.textContent = `${res.text} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
-    out.title = "";
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
     if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
