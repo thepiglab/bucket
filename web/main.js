@@ -530,6 +530,7 @@ addEventListener("keydown", (e) => {
   else if (k === "s") runTool("mma");
   else if (k === "g") runTool(e.shiftKey ? "cl" : "ai");
   else if (k === "a") runAll();
+  else if (k === "t") flipM1();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -693,6 +694,7 @@ function resetTools() {
   for (const row of $("tools").querySelectorAll(".tool")) {
     row.classList.remove("done", "miss");
     row.querySelector("output").textContent = "";
+    row.querySelector("output").title = "";
     row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
   }
   for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
@@ -705,7 +707,11 @@ function storedRows(live = () => true) {
   const has = { mma: !!labels || mapIds.some((id) => id <= 2), ai: mapIds.some((id) => id === 3 || id === 4) };
   for (const [id, yes] of Object.entries(has)) {
     const row = toolRow(id);
-    if (yes && !row.classList.contains("done")) row.querySelector("output").textContent = "from file";
+    if (yes && !row.classList.contains("done")) {
+      const out = row.querySelector("output");
+      out.textContent = "saved labels";
+      out.title = "drawn from the label files stored with this scan, not computed in this session · run the tool to replace them";
+    }
   }
 }
 
@@ -739,6 +745,7 @@ async function runTool(id) {
     if (!state.labels) toggle("labels", true);
     else { applyShow(); invalidate(); }
     out.textContent = `${res.text} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    out.title = "";
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
     if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
@@ -762,6 +769,18 @@ async function runTool(id) {
   }
 }
 
+// Flip between the two motor cortex results: network only <-> classical only (key T, or
+// click a row's name to show just that one; click it again for both).
+function soloM1(id) {
+  const other = id === "ai" ? "cl" : "ai";
+  const solo = state.labels && state.vis[id] && !state.vis[other];
+  state.vis[id] = true;
+  state.vis[other] = solo;
+  if (!state.labels) toggle("labels", true);
+  else { applyShow(); readout(); invalidate(); }
+}
+const flipM1 = () => soloM1(state.vis.ai && !state.vis.cl ? "cl" : "ai");
+
 async function runAll() {
   const token = state.load;
   for (const id of Object.keys(TOOLS)) {
@@ -774,6 +793,7 @@ $("tools").addEventListener("click", (e) => {
   const act = e.target.dataset.a, id = e.target.closest(".tool")?.dataset.t;
   if (act === "run") runTool(id);
   else if (act === "all") runAll();
+  else if (act === "solo") soloM1(id);
   else if (act === "vis") {
     // with labels switched off (key M), a dot switches them back on with just this row
     if (!state.labels) { for (const t of Object.keys(state.vis)) state.vis[t] = t === id; toggle("labels", true); }

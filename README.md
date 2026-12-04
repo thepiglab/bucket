@@ -71,6 +71,7 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | anywhere | `H` | help overlay |
 | | `M` | labels on / off |
 | tools panel | dot | show / hide that tool's result |
+| | `T` / click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
 | | `run all` / `A` | run all three; with both motor cortex results it shows their Dice |
 | | `S` | trace the MMA on the loaded scan, in the browser |

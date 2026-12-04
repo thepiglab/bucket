@@ -47,11 +47,11 @@
         <button data-a="dl" hidden title="download the traced lines as .mma.json">save</button>
       </div>
       <div class="tool" data-t="ai">
-        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><span>m1 · network</span>
+        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="key T flips network / classical · click to show only this one, again for both">m1 · network</button>
         <button data-a="run" title="key G · find the motor cortex with the neural network">find</button><output></output>
       </div>
       <div class="tool" data-t="cl">
-        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><span>m1 · classical</span>
+        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="key T flips network / classical · click to show only this one, again for both">m1 · classical</button>
         <button data-a="run" title="shift G · find the motor cortex by registration, no neural network">find</button><output></output>
       </div>
       <button class="all" data-a="all" title="key A · run all three">run all</button><output id="cmp" hidden></output>
@@ -70,6 +70,7 @@
       <dt>S</dt><dd>trace MMA on this scan</dd>
       <dt>G / ⇧G</dt><dd>find motor cortex (network / classical)</dd>
       <dt>A</dt><dd>run all three</dd>
+      <dt>T</dt><dd>flip motor cortex: network / classical</dd>
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
       <dt>cube</dt><dd>click a face to snap the view</dd>
