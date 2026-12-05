@@ -33,38 +33,51 @@ TOL = {"affine_mm": 0.5, "box_mm": 1e-3, "top_area_cm2": 1e-6, "skull_check": 1e
 
 
 def run_m1bin(path, x, tta=False):
-    """Interpret an exported `M1U3` file with torch ops -> class probabilities [B, C, ...]."""
+    """Interpret an exported `M1U3` v2, v3, or v4 file with torch ops -> class probabilities [B, C, ...]."""
     import torch
     import torch.nn.functional as F
-    import train_m1_unet as T
+    import train_m1_unet_v8 as T
 
     kinds = {v: k for k, v in T.OPCODES.items()}
     buf = open(path, "rb").read()
     assert buf[:4] == b"M1U3", "not an M1U3 weight file"
     version, nx, ny, nz, _n_cls, n_ops = struct.unpack_from("<6I", buf, 4)
-    assert version == 2 and (nx, ny, nz) == MASTER
+    assert version in (2, 3, 4) and (nx, ny, nz) == MASTER
     pos = 28
+    in_ch = 2
+    if version >= 3:
+        (in_ch,) = struct.unpack_from("<I", buf, pos)
+        pos += 4
+    if version >= 4:
+        (_flags,) = struct.unpack_from("<I", buf, pos)
+        pos += 4
+    assert x.shape[1] == in_ch, f"input channels {x.shape[1]} != weights in_ch {in_ch}"
     ops = []
     for _ in range(n_ops):
-        code, a, b, relu = struct.unpack_from("<4I", buf, pos)
+        code, a, b, act = struct.unpack_from("<4I", buf, pos)
         pos += 16
         tens = []
-        if kinds[code] in ("conv", "dw", "pw"):
-            for _t in range(2):
-                (n,) = struct.unpack_from("<I", buf, pos)
-                pos += 4
-                tens.append(torch.from_numpy(np.frombuffer(buf, dtype="<f2", count=n, offset=pos).astype(np.float32)))
-                pos += 2 * n
-        ops.append((kinds[code], a, b, relu, tens))
+        k_nm = kinds[code]
+        n_tens = 2 if k_nm in ("conv", "dw", "dw2", "dw5", "pw") else (4 if k_nm == "se" else (7 if k_nm == "mhsa" else 0))
+        for _t in range(n_tens):
+            (n,) = struct.unpack_from("<I", buf, pos)
+            pos += 4
+            tens.append(torch.from_numpy(np.frombuffer(buf, dtype="<f2", count=n, offset=pos).astype(np.float32)))
+            pos += 2 * n
+        ops.append((k_nm, a, b, act, tens))
     assert pos == len(buf), "trailing bytes in weight file"
 
     def forward(x):
         slots = {}
-        for kind, a, b, relu, tens in ops:
+        for kind, a, b, act, tens in ops:
             if kind == "conv":
                 x = F.conv3d(x, tens[0].view(b, a, 3, 3, 3), tens[1], padding=1)
             elif kind == "dw":
                 x = F.conv3d(x, tens[0].view(a, 1, 3, 3, 3), tens[1], padding=1, groups=a)
+            elif kind == "dw2":
+                x = F.conv3d(x, tens[0].view(a, 1, 3, 3, 3), tens[1], padding=2, dilation=2, groups=a)
+            elif kind == "dw5":
+                x = F.conv3d(x, tens[0].view(a, 1, 5, 5, 5), tens[1], padding=2, groups=a)
             elif kind == "pw":
                 x = F.conv3d(x, tens[0].view(b, a, 1, 1, 1), tens[1])
             elif kind == "s2d":
@@ -79,10 +92,32 @@ def run_m1bin(path, x, tta=False):
                 slots[a] = x
             elif kind == "add":
                 x = x + slots.pop(a)
+                if act:
+                    x = T.apply_act_fn(x, act)
             elif kind == "upcat":
                 x = torch.cat([F.interpolate(x, scale_factor=2, mode="nearest"), slots.pop(a)], dim=1)
-            if kind in ("conv", "dw", "pw") and relu:
-                x = F.relu(x)
+            elif kind == "upcat_tri":
+                x = torch.cat([F.interpolate(x, scale_factor=2, mode="trilinear", align_corners=False), slots.pop(a)], dim=1)
+            elif kind == "mirror_cat":
+                x = torch.cat([x, x.flip(2)], dim=1)
+            elif kind == "se":
+                g = x.mean(dim=(2, 3, 4))
+                h = T.apply_act_fn(F.linear(g, tens[0].view(b, a), tens[1]), act)
+                sc = torch.sigmoid(F.linear(h, tens[2].view(a, b), tens[3]))
+                x = x * sc[:, :, None, None, None]
+            elif kind == "mhsa":
+                bsz, c_, nx_, ny_, nz_ = x.shape
+                n_ = nx_ * ny_ * nz_
+                hd_ = c_ // b
+                tok = x.reshape(bsz, c_, n_).transpose(1, 2)
+                pos_f = F.linear(T.coord6_tokens(nx_, ny_, nz_, x.device, x.dtype), tens[0].view(c_, 6))
+                h = F.layer_norm(tok + pos_f.unsqueeze(0), (c_,), tens[1], tens[2], eps=1e-5)
+                qkv = F.linear(h, tens[3].view(3 * c_, c_), tens[4]).reshape(bsz, n_, 3, b, hd_).permute(2, 0, 3, 1, 4)
+                ao = F.scaled_dot_product_attention(qkv[0], qkv[1], qkv[2]).transpose(1, 2).reshape(bsz, n_, c_)
+                y = tok + F.linear(ao, tens[5].view(c_, c_), tens[6])
+                x = y.transpose(1, 2).reshape(bsz, c_, nx_, ny_, nz_)
+            if kind in ("conv", "dw", "dw2", "dw5", "pw") and act:
+                x = T.apply_act_fn(x, act)
         return F.softmax(x, dim=1)
 
     with torch.no_grad():
@@ -107,22 +142,43 @@ def main():
         P = None
         print(f"(box / master check skipped: {e})")
     model = None
+    torch = None
     if args.weights or args.model:
-        import torch
-    if args.model:
-        import train_m1_unet as T
-
+        try:
+            import torch as _torch
+            torch = _torch
+        except ImportError as e:
+            print(f"(net / fp16 check skipped: {e})")
+    if args.model and torch is not None:
         ck = torch.load(args.model, map_location="cpu", weights_only=False)
-        model = T.M1Net(ck["ops"])
-        model.load_state_dict(ck["state"])
+        if "gm_ch" in ck or any(op[0] in ("mhsa", "dw5") for op in ck["ops"]):
+            import train_m1_unet_v8 as T
+            model = T.M1NetV8(ck["ops"], taps=ck.get("taps"), use_ds=False, n_aux=0)
+        elif "in_ch" in ck:
+            import train_m1_unet_v7 as T
+            model = T.M1NetV7(ck["ops"], taps=ck.get("taps"), use_ds=False, use_aux=False)
+        else:
+            import train_m1_unet as T
+            model = T.M1Net(ck["ops"])
+        model.load_state_dict(ck["state"], strict=False)
         model.eval()
+
+    in_ch = 2
+    gm_ch = False
+    if args.weights:
+        buf0 = open(args.weights, "rb").read(36)
+        ver0 = struct.unpack_from("<I", buf0, 4)[0]
+        if ver0 >= 3:
+            in_ch = struct.unpack_from("<I", buf0, 28)[0]
+        if ver0 >= 4:
+            gm_ch = bool(struct.unpack_from("<I", buf0, 32)[0] & 1)
 
     worst = {k: 0.0 for k in TOL}
     worst["fp16"] = 0.0
     flips = 0
     for scan in args.scans:
         stem = os.path.basename(scan).replace(".nii.gz", "")
-        m_rs = np.fromfile(os.path.join(args.rs_dir, f"{stem}_m1_master.f32"), dtype="<f4").reshape(2, *MASTER)
+        m_rs = np.fromfile(os.path.join(args.rs_dir, f"{stem}_m1_master.f32"), dtype="<f4").reshape(in_ch, *MASTER)
         p_rs = np.fromfile(os.path.join(args.rs_dir, f"{stem}_m1_prob.f32"), dtype="<f4").reshape(2, *MASTER)
         box = json.load(open(os.path.join(args.rs_dir, f"{stem}_m1_box.json")))
         msg = [stem]
@@ -152,6 +208,14 @@ def main():
                 msg.append(f"skull gap {box['skull_gap_mm']:.1f} mm, slab {box['slab_cm3']:.0f} cm3 (d {d_sk:.1e})")
             shift = P.brain_hu_shift(v, A, lo, hi)
             m_py, _ = P.sample_master(v, A, sp, lo, hi, hu_shift=shift)
+            raw_ch = in_ch - (1 if gm_ch else 0)
+            if raw_ch == 3:
+                import prepare_m1_dataset_v7 as P7
+                ch2 = P7.sample_bone_channel(v, A, sp, lo, hi, MASTER)[None]
+                m_py = np.concatenate([m_py, ch2], axis=0)
+            if gm_ch:
+                ch_gm = np.clip((m_py[0:1] * 80.0 - 10.0) / 40.0, 0.0, 1.0)
+                m_py = np.concatenate([m_py, ch_gm], axis=0)
             d_box = float(max(np.abs(lo - np.array(box["lo_w"])).max(), np.abs(hi - np.array(box["hi_w"])).max()))
             d_shift = abs(shift - box["hu_shift"])
             d_m = float(np.abs(m_py - m_rs).max())
@@ -159,7 +223,7 @@ def main():
             worst["hu_shift"] = max(worst["hu_shift"], d_shift)
             worst["master"] = max(worst["master"], d_m)
             msg.append(f"box {d_box:.1e} mm, hu_shift {d_shift:.1e}, master max|d| {d_m:.1e}")
-        if args.weights:
+        if args.weights and torch is not None:
             p_py = run_m1bin(args.weights, torch.from_numpy(m_rs)[None], args.tta)[0, 1:3].numpy()
             d_p = float(np.abs(p_py - p_rs).max())
             n_flip = int(((p_py >= 0.5) != (p_rs >= 0.5)).sum())

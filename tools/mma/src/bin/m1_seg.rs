@@ -7,7 +7,7 @@
 //! (`<stem>_m1_master.f32` = [2,128,160,96], `<stem>_m1_prob.f32` = [2,128,160,96]: left, right)
 //! and the box as `<stem>_m1_box.json`, for parity checks against the PyTorch pipeline.
 
-use mma_tree::m1::{find_ic_box, forward_m1, refine_m1_fullres, sample_master, M1Weights};
+use mma_tree::m1::{find_ic_box, forward_m1, refine_m1_fullres, sample_master_for_weights, M1Weights};
 use mma_tree::nifti::{load_canonical_ras, save_canonical_mask_u8_gz};
 use mma_tree::tree::VolumeGrid;
 use std::fs;
@@ -37,7 +37,7 @@ fn run(scan: &Path, out_dir: &Path, w: &M1Weights, tta: bool, dump: bool) -> Res
     let t_load = t0.elapsed().as_secs_f64();
     let ic = find_ic_box(&vol)?;
     let t_box = t0.elapsed().as_secs_f64();
-    let master = sample_master(&vol, &ic)?;
+    let master = sample_master_for_weights(&vol, &ic, w)?;
     let t_master = t0.elapsed().as_secs_f64();
     let (pl, pr) = forward_m1(&master, w, tta)?;
     let t_net = t0.elapsed().as_secs_f64();

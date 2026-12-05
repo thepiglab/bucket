@@ -339,7 +339,8 @@ function measureGaps() {
     for (const [side, tag] of GAP_SIDES) {
       const s = gaps[mode][side];
       if (!s) continue;
-      const b = Object.assign(document.createElement("button"), { textContent: `${tag} ${s.min_dist_mm.toFixed(1)}`, title: `${gapText(mode, name, side, s)}\nclick to go there` });
+      const dTxt = s.diameter ? ` Ø${s.diameter.estimated_lumen_mm.toFixed(1)}` : "";
+      const b = Object.assign(document.createElement("button"), { textContent: `${tag} ${s.min_dist_mm.toFixed(1)}${dTxt}`, title: `${gapText(mode, name, side, s)}\nclick to go there` });
       Object.assign(b.dataset, { a: "gap", m: mode, s: side });
       vals.append(b);
     }
@@ -349,9 +350,24 @@ function measureGaps() {
   drawGaps();
 }
 
+const DIAM_LABEL = {
+  cta_lumen_2d_psf: "CTA 2D-PSF lumen",
+  cta_trunk_murray: "CTA trunk Murray",
+  cta_foramen_murray: "foramen Murray",
+  cta_murray_prior: "Murray prior",
+  cta_bony_canal: "bony canal",
+  ncct_bony_canal: "bony canal",
+  ncct_foramen_murray: "foramen Murray",
+  ncct_groove_murray: "NCCT groove/Murray",
+};
+
 function gapText(mode, name, side, s) {
   const where = s.segment_name || (s.division && `${s.division} branch`);
-  return `${side} mma to m1 (${name}): ${s.contact ? "touching" : `${s.min_dist_mm.toFixed(2)} mm`}${where ? ` at ${where}` : ""} · ${s.mma_within_5mm_mm.toFixed(0)} mm of artery within 5 mm, ${s.mma_within_10mm_mm.toFixed(0)} within 10`;
+  const d = s.diameter;
+  const dTxt = d
+    ? ` · Ø ${d.estimated_lumen_mm.toFixed(2)}±${d.uncertainty_mm.toFixed(2)} mm (${DIAM_LABEL[d.method] ?? d.method}${d.groove_width_mm ? `, groove ${d.groove_width_mm.toFixed(1)} mm` : ""})`
+    : "";
+  return `${side} mma to m1 (${name}): ${s.contact ? "touching" : `${s.min_dist_mm.toFixed(2)} mm`}${dTxt}${where ? ` at ${where}` : ""} · ${s.mma_within_5mm_mm.toFixed(0)} mm within 5 mm, ${s.mma_within_10mm_mm.toFixed(0)} within 10`;
 }
 
 function drawGaps() {
@@ -419,7 +435,7 @@ function placeGaps2d() {
     g.append(
       el("circle", { cx: x, cy: y, r: 12 }),
       el("line", { x1: q1[0], y1: q1[1], x2: q2[0], y2: q2[1] }),
-      el("text", { x, y: y + (both && mode === "cl" ? 40 : 27), "text-anchor": "middle" }, `${s.min_dist_mm.toFixed(1)} mm${both ? ` ${name}` : ""}`),
+      el("text", { x, y: y + (both && mode === "cl" ? 40 : 27), "text-anchor": "middle" }, `${s.min_dist_mm.toFixed(1)} mm${s.diameter ? ` · Ø${s.diameter.estimated_lumen_mm.toFixed(1)}` : ""}${both ? ` ${name}` : ""}`),
     );
     nodes.push(g);
   }
@@ -770,7 +786,9 @@ async function loadLabels(scan, live = () => true) {
 // ---- tools panel: the MMA tracer and the two motor cortex finders (Rust/WASM) ----
 // One row per tool: a dot that shows / hides its result, a run button and the last result.
 
-const M1_WEIGHTS = new URL("models/m1_unet3d_f16.bin", location.href).href;
+// Motor cortex networks, oldest first; the last one is the default. Pick one in the tools panel.
+const M1_MODELS = { v5: "models/m1_unet3d_v5_f16.bin", v7: "models/m1_unet3d_v7_f16.bin", v8: "models/m1_unet3d_f16.bin" };
+let m1Model = "v8", m1Loaded = "";
 const M1_CLASSICAL_TPL = new URL("models/m1_classical_tpl.bin", location.href).href;
 const scanName = () => state.scan?.name || $("scan").selectedOptions[0]?.textContent || "scan";
 const volumes = ([l, r, cut]) => ({
@@ -803,7 +821,12 @@ const TOOLS = {
   },
   ai: {
     name: "motor cortex (network)",
-    prep: async () => viewer.has_m1_weights() || fetchInto(M1_WEIGHTS, "model file", (b) => viewer.set_m1_weights(b)),
+    prep: async () => {
+      const want = m1Model;
+      if (m1Loaded === want && viewer.has_m1_weights()) return;
+      await fetchInto(new URL(M1_MODELS[want], location.href).href, "model file", (b) => viewer.set_m1_weights(b));
+      m1Loaded = want;
+    },
     begin: () => viewer.begin_segment_m1(false),
     step: () => viewer.segment_m1_step(),
     finish: () => volumes(viewer.m1_stats()),
@@ -824,6 +847,7 @@ function resetTools() {
     row.classList.remove("done", "miss");
     row.querySelector("output").textContent = "";
     row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
+    for (const b of row.querySelectorAll('[data-a="ver"]')) b.title = b.title.split("\n")[0];
   }
   for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
   $("cmp").hidden = true;
@@ -861,6 +885,10 @@ async function runTool(id) {
     if (!state.labels) toggle("labels", true);
     else { applyShow(); invalidate(); }
     out.textContent = `${res.text} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    if (id === "ai") {
+      const b = row.querySelector(`[data-v="${m1Loaded}"]`);
+      b.title = `${b.title.split("\n")[0]}\nthis scan: ${out.textContent}`;
+    }
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
     if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
@@ -910,6 +938,12 @@ $("tools").addEventListener("click", (e) => {
   else if (act === "all") runAll();
   else if (act === "solo") soloM1(id);
   else if (act === "measure") measure();
+  else if (act === "ver" && !toolBusy) {
+    // pick a motor cortex network and run it; its result replaces the other network's
+    m1Model = e.target.dataset.v;
+    for (const b of e.target.parentElement.children) b.classList.toggle("on", b === e.target);
+    runTool("ai");
+  }
   else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
   else if (act === "gapvis") {
     if (!state.labels) { state.gap = true; toggle("labels", true); }

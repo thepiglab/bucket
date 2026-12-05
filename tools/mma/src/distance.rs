@@ -64,6 +64,9 @@ pub struct SideDistanceResult {
     pub m1_surface_voxels: usize,
     /// Number of continuous MMA polyline edges evaluated.
     pub mma_edges: usize,
+    /// Physics-based diameter & endocranial bony groove morphometry at the closest MMA segment.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub diameter: Option<crate::diameter::SegmentDiameterEstimate>,
 }
 
 /// Bilateral MMA-to-Motor-Cortex least-distance report.
@@ -818,6 +821,7 @@ fn compute_side_distance(
         m1_voxels,
         m1_surface_voxels,
         mma_edges,
+        diameter: None,
     })
 }
 

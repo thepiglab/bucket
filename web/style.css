@@ -215,7 +215,11 @@ header > * { flex: none; }
 #tools .tool > span, #tools .tool > .nm { grid-column: 2; }
 #tools .tool > [data-a="run"] { grid-column: 3; min-width: 5ch; }
 #tools .tool > output { grid-column: 4; }
-#tools .tool > [data-a="dl"] { grid-column: 5; }
+#tools .tool > [data-a="dl"], #tools .tool > .ver { grid-column: 5; }
+#tools .ver { display: flex; gap: 7px; }
+#tools .ver button { color: var(--dim); }
+#tools .ver button.on { color: var(--fg); }
+#tools .ver button:not(:disabled):hover { color: var(--accent); }
 #tools .tool > span, #tools .tool > button.nm { color: var(--dim); }
 #tools .tool:not(.off) > button.nm { color: var(--fg); }
 #tools .tool > button.nm:hover { color: var(--accent); }

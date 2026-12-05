@@ -11,6 +11,7 @@
 //!               --m1-classical web/models/m1_classical_tpl.bin --out dist.json
 
 use flate2::read::GzDecoder;
+use mma_tree::diameter::attach_closest_diameters;
 use mma_tree::distance::{compute_mma_m1_distance, MmaM1DistanceReport, ParsedMmaDoc, SideDistanceResult};
 use mma_tree::m1::{M1Session, M1Weights};
 use mma_tree::m1_classical::{M1ClassicalConfig, M1ClassicalSession, M1ClassicalTemplate};
@@ -188,8 +189,24 @@ fn print_side(tag: &str, s: &SideDistanceResult) {
         .collect::<Vec<_>>()
         .join(", ");
     let contact_tag = if s.contact { " [CONTACT]" } else { "" };
+    let diam_str = if let Some(d) = &s.diameter {
+        let gw = d
+            .groove_width_mm
+            .map(|w| format!(", groove={w:.2}×{:.2}mm", d.groove_depth_mm.unwrap_or(0.0)))
+            .unwrap_or_default();
+        let mur = d
+            .murray_lumen_mm
+            .map(|m| format!(", murray={m:.2}mm"))
+            .unwrap_or_default();
+        format!(
+            " | Ø={:.2}±{:.2}mm [{} ({}){gw}{mur}, SNR={:.1}]",
+            d.estimated_lumen_mm, d.uncertainty_mm, d.method, d.confidence, d.cta_snr
+        )
+    } else {
+        String::new()
+    };
     println!(
-        "  [{tag} {:5}] min={:6.2} mm{contact_tag} | branch=\"{}\" ({}, order {}) | divs=[{divs}] | <=5/10/15mm: {:.1}/{:.1}/{:.1} mm | mma=({:.1},{:.1},{:.1}) m1=({:.0},{:.0},{:.0}) | ∂M1={} vox",
+        "  [{tag} {:5}] min={:6.2} mm{contact_tag}{diam_str} | branch=\"{}\" ({}, order {}) | divs=[{divs}] | <=5/10/15mm: {:.1}/{:.1}/{:.1} mm | mma=({:.1},{:.1},{:.1}) m1=({:.0},{:.0},{:.0}) | ∂M1={} vox",
         s.side,
         s.min_dist_mm,
         s.segment_name,
@@ -251,7 +268,7 @@ fn main() -> Result<(), String> {
         let (l_ids, r_ids) = detect_m1_ids(&mask_u8, args.left_id, args.right_id);
         let aff = vol.as_ref().map(|v| v.affine).unwrap_or(m1_vol.affine);
         let t0 = Instant::now();
-        let rep = compute_mma_m1_distance(
+        let mut rep = compute_mma_m1_distance(
             &left_segs,
             &right_segs,
             &mask_u8,
@@ -261,6 +278,9 @@ fn main() -> Result<(), String> {
             &l_ids,
             &r_ids,
         );
+        if let Some(v) = &vol {
+            attach_closest_diameters(v, &left_segs, &right_segs, &mut rep);
+        }
         let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
         println!("=== MMA <-> M1 (mask: {}) [dist={:.2} ms] ===", m1_path.display(), dt_ms);
         if let Some(l) = &rep.left { print_side("mask", l); }
@@ -285,7 +305,7 @@ fn main() -> Result<(), String> {
         let seg_s = ts.elapsed().as_secs_f64();
 
         let t0 = Instant::now();
-        let rep = compute_mma_m1_distance(
+        let mut rep = compute_mma_m1_distance(
             &left_segs,
             &right_segs,
             &mask_u8,
@@ -295,9 +315,10 @@ fn main() -> Result<(), String> {
             &[3],
             &[4],
         );
+        attach_closest_diameters(v, &left_segs, &right_segs, &mut rep);
         let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
         println!(
-            "=== MMA <-> M1 (ML 3D U-Net: L={:.1} R={:.1} cm3, seg={:.2}s) [dist={:.2} ms] ===",
+            "=== MMA <-> M1 (ML 3D U-Net: L={:.1} R={:.1} cm3, seg={:.2}s) [dist+diam={:.2} ms] ===",
             stats.left_cm3, stats.right_cm3, seg_s, dt_ms
         );
         if let Some(l) = &rep.left { print_side("ml", l); }
@@ -321,7 +342,7 @@ fn main() -> Result<(), String> {
         let seg_s = ts.elapsed().as_secs_f64();
 
         let t0 = Instant::now();
-        let rep = compute_mma_m1_distance(
+        let mut rep = compute_mma_m1_distance(
             &left_segs,
             &right_segs,
             &mask_u8,
@@ -331,9 +352,10 @@ fn main() -> Result<(), String> {
             &[3],
             &[4],
         );
+        attach_closest_diameters(v, &left_segs, &right_segs, &mut rep);
         let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
         println!(
-            "=== MMA <-> M1 (Classical Demons: L={:.1} R={:.1} cm3, seg={:.2}s) [dist={:.2} ms] ===",
+            "=== MMA <-> M1 (Classical Demons: L={:.1} R={:.1} cm3, seg={:.2}s) [dist+diam={:.2} ms] ===",
             stats.left_cm3, stats.right_cm3, seg_s, dt_ms
         );
         if let Some(l) = &rep.left { print_side("cl", l); }

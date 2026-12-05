@@ -295,7 +295,7 @@ impl Viewer {
             "cl" => (&[7, 9], &[8, 10]),
             _ => (&[3, 7, 9], &[4, 8, 10]),
         };
-        let rep = mma_tree::distance::compute_mma_m1_distance(
+        let mut rep = mma_tree::distance::compute_mma_m1_distance(
             &self.mma_left,
             &self.mma_right,
             &self.label_ids,
@@ -308,6 +308,13 @@ impl Viewer {
         if rep.left.is_none() && rep.right.is_none() {
             return Ok("null".to_string());
         }
+        let grid = mma_tree::tree::FortranI16Grid {
+            data: &vol.data,
+            dims: vol.dims,
+            spacing: [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64],
+            affine: vol.affine,
+        };
+        mma_tree::diameter::attach_closest_diameters(&grid, &self.mma_left, &self.mma_right, &mut rep);
         serde_json::to_string(&rep).map_err(js)
     }
 

@@ -43,7 +43,17 @@ pub const Z_FRAC: f64 = 0.62;
 /// Typical median of a plain CT as measured by `brain_hu_shift`.
 pub const BRAIN_REF_HU: f64 = 27.0;
 const MAX_SUB: usize = 4;
-const N_SLOTS: usize = 8;
+const N_SLOTS: usize = 12;
+
+/// Activation codes stored in `M1U3` op headers: 0 = linear, 1 = ReLU, 2 = LeakyReLU(0.1).
+#[inline(always)]
+fn apply_act(v: f32, act: u8) -> f32 {
+    match act {
+        1 => v.max(0.0),
+        2 => v.max(0.1 * v),
+        _ => v,
+    }
+}
 
 /// Decode IEEE-754 half-precision float (f16) bits into `f32`.
 #[inline]
@@ -76,30 +86,55 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 // Weights: a flat op list
 // --------------------------------------------------------------------------------------
 pub enum Op {
-    /// 3x3x3 convolution, padding 1 (+ ReLU)
-    Conv { c_in: usize, c_out: usize, relu: bool, w: Vec<f32>, b: Vec<f32> },
-    /// 3x3x3 depthwise convolution, padding 1 (+ ReLU)
-    Dw { c: usize, relu: bool, w: Vec<f32>, b: Vec<f32> },
-    /// 1x1x1 convolution (+ ReLU)
-    Pw { c_in: usize, c_out: usize, relu: bool, w: Vec<f32>, b: Vec<f32> },
+    /// 3x3x3 convolution, padding 1 (+ activation: 0=none, 1=ReLU, 2=LeakyReLU(0.1))
+    Conv { c_in: usize, c_out: usize, act: u8, w: Vec<f32>, b: Vec<f32> },
+    /// 3x3x3 depthwise convolution, dilation 1, padding 1 (+ activation)
+    Dw { c: usize, act: u8, w: Vec<f32>, b: Vec<f32> },
+    /// 3x3x3 dilated depthwise convolution, dilation 2, padding 2 (+ activation)
+    Dw2 { c: usize, act: u8, w: Vec<f32>, b: Vec<f32> },
+    /// 5x5x5 depthwise convolution, padding 2 (+ activation)
+    Dw5 { c: usize, act: u8, w: Vec<f32>, b: Vec<f32> },
+    /// 1x1x1 convolution (+ activation)
+    Pw { c_in: usize, c_out: usize, act: u8, w: Vec<f32>, b: Vec<f32> },
     /// 2x max pooling
     Pool,
     /// keep a copy of the current tensor in a slot
     Save(usize),
     /// 2x nearest upsample, then concatenate the slot's tensor behind it
     UpCat(usize),
-    /// add the slot's tensor (residual connection)
-    Add(usize),
+    /// 2x trilinear upsample (align_corners=False), then concatenate the slot's tensor behind it
+    UpCatTri(usize),
+    /// add the slot's tensor (residual connection), with optional post-add activation
+    Add { slot: usize, act: u8 },
     /// append three coordinate channels (x, y, z in -1..1)
     Coord,
     /// space-to-depth x2 / depth-to-space x2
     S2d,
     D2s,
+    /// concatenate `[x, flip_x(x)]` along the channel dimension (bilateral hemisphere fusion)
+    MirrorCat,
+    /// Squeeze-and-Excitation: global avg pool -> fc1 -> act -> fc2 -> sigmoid -> scale
+    Se { c: usize, mid: usize, act: u8, w1: Vec<f32>, b1: Vec<f32>, w2: Vec<f32>, b2: Vec<f32> },
+    /// 3D Global Multi-Head Self-Attention: 6-feat coord pos -> Pre-LayerNorm -> QKV -> SDPA -> OutProj + Residual
+    Mhsa {
+        c: usize,
+        n_heads: usize,
+        pos_w: Vec<f32>,
+        ln_w: Vec<f32>,
+        ln_b: Vec<f32>,
+        qkv_w: Vec<f32>,
+        qkv_b: Vec<f32>,
+        out_w: Vec<f32>,
+        out_b: Vec<f32>,
+    },
 }
 
 pub struct M1Weights {
     pub dims: [usize; 3],
     pub n_cls: usize,
+    pub in_ch: usize,
+    /// Bit 0 (`gm_ch`): append on-the-fly `[10, 50] HU` GM/WM/sulcal channel derived from ch0.
+    pub gm_ch: bool,
     pub ops: Vec<Op>,
 }
 
@@ -138,41 +173,78 @@ impl Reader<'_> {
 }
 
 impl M1Weights {
-    /// Parse an `M1U3` version 2 buffer (written by `train_m1_unet.py::export_m1bin`).
+    /// Parse an `M1U3` version 2, 3, or 4 buffer (`train_m1_unet*.py::export_m1bin`).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 28 || &bytes[0..4] != b"M1U3" {
             return Err("invalid M1 weights header (expected M1U3)".into());
         }
         let mut r = Reader { bytes, pos: 4 };
         let ver = r.u32()?;
-        if ver != 2 {
+        if ver != 2 && ver != 3 && ver != 4 {
             return Err(format!("unsupported M1 weights version {ver}"));
         }
         let dims = [r.u32()?, r.u32()?, r.u32()?];
         let n_cls = r.u32()?;
         let n_ops = r.u32()?;
-        if dims != MASTER_DIMS || n_cls < 3 || n_ops > 4096 {
-            return Err(format!("unsupported M1 net: dims {dims:?}, {n_cls} classes, {n_ops} ops"));
+        let in_ch = if ver >= 3 { r.u32()? } else { 2 };
+        let flags = if ver >= 4 { r.u32()? } else { 0 };
+        let gm_ch = (flags & 1) != 0;
+        let raw_ch = if gm_ch { in_ch.saturating_sub(1) } else { in_ch };
+        if dims != MASTER_DIMS || n_cls < 3 || n_ops > 4096 || (raw_ch != 2 && raw_ch != 3) {
+            return Err(format!("unsupported M1 net: dims {dims:?}, {n_cls} classes, {in_ch} ch (gm={gm_ch}), {n_ops} ops"));
         }
         let mut ops = Vec::with_capacity(n_ops);
         for _ in 0..n_ops {
-            let (code, a, b, relu) = (r.u32()?, r.u32()?, r.u32()?, r.u32()? != 0);
+            let (code, a, b, act_raw) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+            if act_raw > 2 {
+                return Err(format!("unknown M1 activation code {act_raw}"));
+            }
+            let act = act_raw as u8;
             ops.push(match code {
-                1 => Op::Conv { c_in: a, c_out: b, relu, w: r.tensor(a * b * 27)?, b: r.tensor(b)? },
-                2 => Op::Dw { c: a, relu, w: r.tensor(a * 27)?, b: r.tensor(a)? },
-                3 => Op::Pw { c_in: a, c_out: b, relu, w: r.tensor(a * b)?, b: r.tensor(b)? },
+                1 => Op::Conv { c_in: a, c_out: b, act, w: r.tensor(a * b * 27)?, b: r.tensor(b)? },
+                2 => Op::Dw { c: a, act, w: r.tensor(a * 27)?, b: r.tensor(a)? },
+                3 => Op::Pw { c_in: a, c_out: b, act, w: r.tensor(a * b)?, b: r.tensor(b)? },
                 4 => Op::Pool,
-                5 | 6 | 7 if a >= N_SLOTS => return Err(format!("M1 op uses slot {a}")),
+                5 | 6 | 7 | 14 if a >= N_SLOTS => return Err(format!("M1 op uses slot {a}")),
                 5 => Op::Save(a),
                 6 => Op::UpCat(a),
-                7 => Op::Add(a),
+                7 => Op::Add { slot: a, act },
                 8 => Op::Coord,
                 9 => Op::S2d,
                 10 => Op::D2s,
+                11 => Op::Dw2 { c: a, act, w: r.tensor(a * 27)?, b: r.tensor(a)? },
+                12 => Op::MirrorCat,
+                13 => Op::Se {
+                    c: a,
+                    mid: b,
+                    act,
+                    w1: r.tensor(b * a)?,
+                    b1: r.tensor(b)?,
+                    w2: r.tensor(a * b)?,
+                    b2: r.tensor(a)?,
+                },
+                14 => Op::UpCatTri(a),
+                15 => {
+                    if b == 0 || a % b != 0 {
+                        return Err(format!("invalid MHSA channels={a} heads={b}"));
+                    }
+                    Op::Mhsa {
+                        c: a,
+                        n_heads: b,
+                        pos_w: r.tensor(a * 6)?,
+                        ln_w: r.tensor(a)?,
+                        ln_b: r.tensor(a)?,
+                        qkv_w: r.tensor(3 * a * a)?,
+                        qkv_b: r.tensor(3 * a)?,
+                        out_w: r.tensor(a * a)?,
+                        out_b: r.tensor(a)?,
+                    }
+                }
+                16 => Op::Dw5 { c: a, act, w: r.tensor(a * 125)?, b: r.tensor(a)? },
                 _ => return Err(format!("unknown M1 op code {code}")),
             });
         }
-        Ok(Self { dims, n_cls, ops })
+        Ok(Self { dims, n_cls, in_ch, gm_ch, ops })
     }
 }
 
@@ -511,9 +583,35 @@ pub fn master_sub_counts(sp: [f64; 3], ic: &IcBox) -> [usize; 3] {
     k
 }
 
-/// Area-averaged master grid `[2, 128, 160, 96]` (C order): brain window 0..80 HU and wide
-/// window -50..250 HU, each the mean of `kx*ky*kz` trilinear sub-samples of the scan.
+/// Area-averaged master grid matching `w.in_ch` and optional `w.gm_ch` flag.
+/// When `w.gm_ch` is set, appends the sharp `[10, 50] HU` GM/WM/sulcal channel derived directly from ch0.
+pub fn sample_master_for_weights<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox, w: &M1Weights) -> Result<Vec<f32>, String> {
+    let raw_ch = if w.gm_ch { w.in_ch - 1 } else { w.in_ch };
+    let mut out = sample_master_ch(vol, ic, raw_ch)?;
+    if w.gm_ch {
+        let n_vox = MASTER_DIMS[0] * MASTER_DIMS[1] * MASTER_DIMS[2];
+        out.reserve(n_vox);
+        for i in 0..n_vox {
+            let gm = ((out[i] * 80.0 - 10.0) * (1.0 / 40.0)).clamp(0.0, 1.0);
+            out.push(gm);
+        }
+    }
+    Ok(out)
+}
+
+/// Area-averaged master grid `[2, 128, 160, 96]` (C order) for legacy 2-channel callers.
 pub fn sample_master<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox) -> Result<Vec<f32>, String> {
+    sample_master_ch(vol, ic, 2)
+}
+
+/// Area-averaged master grid `[in_ch, 128, 160, 96]` (C order):
+///   ch0: brain window 0..80 HU (shifted by `ic.hu_shift`)
+///   ch1: wide window -50..250 HU
+///   ch2 (when `in_ch == 3`): bone/vessel window 100..1200 HU (separates CTA vessels from skull bone)
+pub fn sample_master_ch<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox, in_ch: usize) -> Result<Vec<f32>, String> {
+    if in_ch != 2 && in_ch != 3 {
+        return Err(format!("unsupported master channels: {in_ch}"));
+    }
     let [nx, ny, nz] = MASTER_DIMS;
     let n_vox = nx * ny * nz;
     let ainv = mat4_inv_affine(&vol.affine())?;
@@ -528,17 +626,16 @@ pub fn sample_master<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox) -> Result<Vec<
         ic.lo_w[a] + (i as f64 + (j as f64 + 0.5) / k[a] as f64) / MASTER_DIMS[a] as f64 * span[a]
     };
 
-    let mut out = vec![0.0f32; n_vox * 2];
-    let (c0_all, c1_all) = out.split_at_mut(n_vox);
     let yz = ny * nz;
     let slabs = crate::img::map_range(nx, |ix| {
         let mut s0 = vec![0.0f32; yz];
         let mut s1 = vec![0.0f32; yz];
+        let mut s2 = if in_ch == 3 { vec![0.0f32; yz] } else { Vec::new() };
         for iy in 0..ny {
             let row = iy * nz;
             for iz in 0..nz {
                 let wz0 = wc(2, iz, 0);
-                let (mut a0, mut a1) = (0.0f32, 0.0f32);
+                let (mut a0, mut a1, mut a2) = (0.0f32, 0.0f32, 0.0f32);
                 for jx in 0..k[0] {
                     let wx = wc(0, ix, jx);
                     let bx = ainv[0][0] * wx + ainv[0][3];
@@ -553,6 +650,9 @@ pub fn sample_master<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox) -> Result<Vec<
                             let hu = vol.sample_trilinear(vx, vy, vz, -1000.0);
                             a0 += (hu - ic.hu_shift).clamp(0.0, 80.0) * (1.0 / 80.0);
                             a1 += (hu.clamp(-50.0, 250.0) + 50.0) * (1.0 / 300.0);
+                            if in_ch == 3 {
+                                a2 += (hu - 100.0).clamp(0.0, 1100.0) * (1.0 / 1100.0);
+                            }
                             vx += dvz_x;
                             vy += dvz_y;
                             vz += dvz_z;
@@ -561,13 +661,20 @@ pub fn sample_master<V: VolumeGrid + ?Sized>(vol: &V, ic: &IcBox) -> Result<Vec<
                 }
                 s0[row + iz] = a0 * inv_n;
                 s1[row + iz] = a1 * inv_n;
+                if in_ch == 3 {
+                    s2[row + iz] = a2 * inv_n;
+                }
             }
         }
-        (s0, s1)
+        (s0, s1, s2)
     });
-    for (ix, (s0, s1)) in slabs.into_iter().enumerate() {
-        c0_all[ix * yz..(ix + 1) * yz].copy_from_slice(&s0);
-        c1_all[ix * yz..(ix + 1) * yz].copy_from_slice(&s1);
+    let mut out = vec![0.0f32; n_vox * in_ch];
+    for (ix, (s0, s1, s2)) in slabs.into_iter().enumerate() {
+        out[ix * yz..(ix + 1) * yz].copy_from_slice(&s0);
+        out[n_vox + ix * yz..n_vox + (ix + 1) * yz].copy_from_slice(&s1);
+        if in_ch == 3 {
+            out[2 * n_vox + ix * yz..2 * n_vox + (ix + 1) * yz].copy_from_slice(&s2);
+        }
     }
     Ok(out)
 }
@@ -627,18 +734,21 @@ fn sgemm_4x16_kchunk(
 
 /// Multiply all `c_out` rows of `w [c_out, k_dim]` by a single L1-packed `[k_dim, 16]` panel `b_pack`,
 /// writing columns `col_off..col_off+rem` into row-major `dst [c_out, dst_stride]`.
+/// `out_p` is a caller-reused scratch buffer of length `>= c_out * 16` (used when `k_dim > 640`),
+/// avoiding thousands of inner-loop heap allocations per forward pass.
 #[inline]
 fn gemm_all_oc_panel16(
     w: &[f32],       // [c_out, k_dim]
     b_pack: &[f32],  // [k_dim, 16]
     bias: &[f32],    // [c_out]
     dst: &mut [f32], // [c_out, dst_stride]
+    out_p: &mut [f32],
     c_out: usize,
     k_dim: usize,
     dst_stride: usize,
     col_off: usize,
     rem: usize,
-    relu: bool,
+    act: u8,
 ) {
     const KC: usize = 256;
     if k_dim <= 640 {
@@ -664,18 +774,29 @@ fn gemm_all_oc_panel16(
             let d1 = (oc + 1) * dst_stride + col_off;
             let d2 = (oc + 2) * dst_stride + col_off;
             let d3 = (oc + 3) * dst_stride + col_off;
-            if relu {
-                for j in 0..rem {
-                    dst[d0 + j] = acc0[j].max(0.0);
-                    dst[d1 + j] = acc1[j].max(0.0);
-                    dst[d2 + j] = acc2[j].max(0.0);
-                    dst[d3 + j] = acc3[j].max(0.0);
+            match act {
+                1 => {
+                    for j in 0..rem {
+                        dst[d0 + j] = acc0[j].max(0.0);
+                        dst[d1 + j] = acc1[j].max(0.0);
+                        dst[d2 + j] = acc2[j].max(0.0);
+                        dst[d3 + j] = acc3[j].max(0.0);
+                    }
                 }
-            } else {
-                dst[d0..d0 + rem].copy_from_slice(&acc0[..rem]);
-                dst[d1..d1 + rem].copy_from_slice(&acc1[..rem]);
-                dst[d2..d2 + rem].copy_from_slice(&acc2[..rem]);
-                dst[d3..d3 + rem].copy_from_slice(&acc3[..rem]);
+                2 => {
+                    for j in 0..rem {
+                        dst[d0 + j] = acc0[j].max(0.1 * acc0[j]);
+                        dst[d1 + j] = acc1[j].max(0.1 * acc1[j]);
+                        dst[d2 + j] = acc2[j].max(0.1 * acc2[j]);
+                        dst[d3 + j] = acc3[j].max(0.1 * acc3[j]);
+                    }
+                }
+                _ => {
+                    dst[d0..d0 + rem].copy_from_slice(&acc0[..rem]);
+                    dst[d1..d1 + rem].copy_from_slice(&acc1[..rem]);
+                    dst[d2..d2 + rem].copy_from_slice(&acc2[..rem]);
+                    dst[d3..d3 + rem].copy_from_slice(&acc3[..rem]);
+                }
             }
             oc += 4;
         }
@@ -690,17 +811,16 @@ fn gemm_all_oc_panel16(
                 }
             }
             let d0 = oc * dst_stride + col_off;
-            if relu {
-                for j in 0..rem { dst[d0 + j] = acc[j].max(0.0); }
-            } else {
-                dst[d0..d0 + rem].copy_from_slice(&acc[..rem]);
+            match act {
+                1 => for j in 0..rem { dst[d0 + j] = acc[j].max(0.0); },
+                2 => for j in 0..rem { dst[d0 + j] = acc[j].max(0.1 * acc[j]); },
+                _ => dst[d0..d0 + rem].copy_from_slice(&acc[..rem]),
             }
             oc += 1;
         }
     } else {
-        // Large k_dim (e.g. bottleneck 3456..6912): K-block by KC=256 so each b_chunk is 16 KB (L1-hot)
-        // and out_panel [c_out, 16] (<= 16 KB) stays L1-hot across all k-blocks!
-        let mut out_p = vec![0.0f32; c_out * 16];
+        // Large k_dim (e.g. L1..L4 1512..6912): K-block by KC=256 so each b_chunk is 16 KB (L1-hot)
+        // and caller-reused out_p [c_out, 16] (<= 16 KB) stays L1-hot across all k-blocks!
         for oc in 0..c_out {
             out_p[oc * 16..(oc + 1) * 16].fill(bias[oc]);
         }
@@ -749,10 +869,10 @@ fn gemm_all_oc_panel16(
         for oc in 0..c_out {
             let d0 = oc * dst_stride + col_off;
             let s0 = &out_p[oc * 16..oc * 16 + rem];
-            if relu {
-                for j in 0..rem { dst[d0 + j] = s0[j].max(0.0); }
-            } else {
-                dst[d0..d0 + rem].copy_from_slice(s0);
+            match act {
+                1 => for j in 0..rem { dst[d0 + j] = s0[j].max(0.0); },
+                2 => for j in 0..rem { dst[d0 + j] = s0[j].max(0.1 * s0[j]); },
+                _ => dst[d0..d0 + rem].copy_from_slice(s0),
             }
         }
     }
@@ -762,7 +882,7 @@ fn gemm_all_oc_panel16(
 /// Fast 3x3x3 L1-resident panel-packed SGEMM full convolution.
 /// Packs 16 contiguous spatial voxels at a time into a <=32 KB L1 buffer and multiplies all
 /// `c_out` channels via 4x16 register-blocked FMA — zero DRAM thrashing, zero `unsafe`.
-fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> Tensor {
+fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], act: u8) -> Tensor {
     let [nx, ny, nz] = src.dims;
     let yz = ny * nz;
     let vol = nx * yz;
@@ -805,7 +925,8 @@ fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> T
                 }
             }
             let mut out_p = vec![0.0f32; c_out * rem];
-            gemm_all_oc_panel16(w, &b_pack, b, &mut out_p, c_out, k_dim, rem, 0, rem, relu);
+            let mut scratch = if k_dim > 640 { vec![0.0f32; c_out * 16] } else { Vec::new() };
+            gemm_all_oc_panel16(w, &b_pack, b, &mut out_p, &mut scratch, c_out, k_dim, rem, 0, rem, act);
             out_p
         });
         let mut data = vec![0.0f32; c_out * vol];
@@ -824,6 +945,7 @@ fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> T
     // Parallelize across X-slabs; inside each slab reuse ONE 32 KB L1-resident b_pack[k_dim, 16]!
     let slab_outs = crate::img::map_range(nx, |x| {
         let mut b_pack = vec![0.0f32; k_dim * 16];
+        let mut scratch = if k_dim > 640 { vec![0.0f32; c_out * 16] } else { Vec::new() };
         let mut out_x = vec![0.0f32; c_out * yz];
         for y in 0..ny {
             let mut z0 = 0usize;
@@ -879,7 +1001,7 @@ fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> T
                         }
                     }
                 }
-                gemm_all_oc_panel16(w, &b_pack, b, &mut out_x, c_out, k_dim, yz, col_off, rem, relu);
+                gemm_all_oc_panel16(w, &b_pack, b, &mut out_x, &mut scratch, c_out, k_dim, yz, col_off, rem, act);
                 z0 += 16;
             }
         }
@@ -896,10 +1018,9 @@ fn conv3_full(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> T
     Tensor { c: c_out, dims: src.dims, data }
 }
 
-/// Single-write-pass 3x3x3 depthwise convolution with L1-hot Z-row accumulation + fused ReLU.
-/// Replaces 27 separate RAM read-modify-write passes + 1 ReLU pass with 1 single sequential write
-/// per Z-row (reads only 9 neighboring Z-rows <= 1.8 KB, 100% L1-resident!).
-fn conv3_dw(src: &Tensor, w: &[f32], b: &[f32], relu: bool) -> Tensor {
+/// Single-write-pass 3x3x3 depthwise convolution with L1-hot Z-row accumulation + fused activation.
+/// Supports `dil = 1` (pad 1) and `dil = 2` (pad 2, 5x5x5 RF at identical 27 MACs/voxel!).
+fn conv3_dw(src: &Tensor, w: &[f32], b: &[f32], act: u8, dil: usize) -> Tensor {
     let [nx, ny, nz] = src.dims;
     let yz = ny * nz;
     let vol = nx * yz;
@@ -914,35 +1035,138 @@ fn conv3_dw(src: &Tensor, w: &[f32], b: &[f32], relu: bool) -> Tensor {
             for y in 0..ny {
                 row_acc.fill(bias);
                 for dx in 0..3usize {
-                    if (dx == 0 && x == 0) || (dx == 2 && x + 1 == nx) {
+                    let ix = x as isize + (dx as isize - 1) * dil as isize;
+                    if ix < 0 || ix >= nx as isize {
                         continue;
                     }
-                    let sx = (x + dx - 1) * yz;
+                    let sx = ix as usize * yz;
                     for dy in 0..3usize {
-                        if (dy == 0 && y == 0) || (dy == 2 && y + 1 == ny) {
+                        let iy = y as isize + (dy as isize - 1) * dil as isize;
+                        if iy < 0 || iy >= ny as isize {
                             continue;
                         }
                         let kbase = (dx * 3 + dy) * 3;
                         let (k0, k1, k2) = (kw[kbase], kw[kbase + 1], kw[kbase + 2]);
-                        let s_row = &inp[sx + (y + dy - 1) * nz..sx + (y + dy) * nz];
-                        if nz >= 2 {
-                            row_acc[0] += k1 * s_row[0] + k2 * s_row[1];
-                            for z in 1..(nz - 1) {
-                                row_acc[z] += k0 * s_row[z - 1] + k1 * s_row[z] + k2 * s_row[z + 1];
+                        let s_row = &inp[sx + iy as usize * nz..sx + (iy as usize + 1) * nz];
+                        if dil == 1 {
+                            if nz >= 2 {
+                                row_acc[0] += k1 * s_row[0] + k2 * s_row[1];
+                                let n_mid = nz - 2;
+                                let acc = &mut row_acc[1..1 + n_mid];
+                                let s0 = &s_row[0..n_mid];
+                                let s1 = &s_row[1..1 + n_mid];
+                                let s2 = &s_row[2..2 + n_mid];
+                                for z in 0..n_mid {
+                                    acc[z] += k0 * s0[z] + k1 * s1[z] + k2 * s2[z];
+                                }
+                                row_acc[nz - 1] += k0 * s_row[nz - 2] + k1 * s_row[nz - 1];
+                            } else if nz == 1 {
+                                row_acc[0] += k1 * s_row[0];
                             }
-                            row_acc[nz - 1] += k0 * s_row[nz - 2] + k1 * s_row[nz - 1];
-                        } else if nz == 1 {
-                            row_acc[0] += k1 * s_row[0];
+                        } else if nz >= 2 * dil {
+                            for z in 0..dil {
+                                row_acc[z] += k1 * s_row[z] + k2 * s_row[z + dil];
+                            }
+                            let n_mid = nz - 2 * dil;
+                            let acc = &mut row_acc[dil..dil + n_mid];
+                            let s0 = &s_row[0..n_mid];
+                            let s1 = &s_row[dil..dil + n_mid];
+                            let s2 = &s_row[2 * dil..2 * dil + n_mid];
+                            for z in 0..n_mid {
+                                acc[z] += k0 * s0[z] + k1 * s1[z] + k2 * s2[z];
+                            }
+                            for z in (nz - dil)..nz {
+                                row_acc[z] += k0 * s_row[z - dil] + k1 * s_row[z];
+                            }
+                        } else {
+                            for z in 0..nz {
+                                let mut acc = k1 * s_row[z];
+                                if z >= dil {
+                                    acc += k0 * s_row[z - dil];
+                                }
+                                if z + dil < nz {
+                                    acc += k2 * s_row[z + dil];
+                                }
+                                row_acc[z] += acc;
+                            }
                         }
                     }
                 }
                 let d_row = &mut dst[xbase + y * nz..xbase + (y + 1) * nz];
-                if relu {
-                    for z in 0..nz {
-                        d_row[z] = row_acc[z].max(0.0);
+                match act {
+                    1 => for z in 0..nz { d_row[z] = row_acc[z].max(0.0); },
+                    2 => for z in 0..nz { d_row[z] = row_acc[z].max(0.1 * row_acc[z]); },
+                    _ => d_row.copy_from_slice(&row_acc),
+                }
+            }
+        }
+    });
+    Tensor { c: src.c, dims: src.dims, data }
+}
+
+/// Single-write-pass 5x5x5 depthwise convolution (padding 2) with L1-hot Z-row accumulation.
+fn conv3_dw5(src: &Tensor, w: &[f32], b: &[f32], act: u8) -> Tensor {
+    let [nx, ny, nz] = src.dims;
+    let yz = ny * nz;
+    let vol = nx * yz;
+    let mut data = vec![0.0f32; src.c * vol];
+    for_each_chunk_mut(&mut data, vol, |ch, dst| {
+        let inp = &src.data[ch * vol..(ch + 1) * vol];
+        let kw = &w[ch * 125..(ch + 1) * 125];
+        let bias = b[ch];
+        let mut row_acc = vec![0.0f32; nz];
+        for x in 0..nx {
+            let xbase = x * yz;
+            for y in 0..ny {
+                row_acc.fill(bias);
+                for dx in 0..5usize {
+                    let ix = x as isize + dx as isize - 2;
+                    if ix < 0 || ix >= nx as isize {
+                        continue;
                     }
-                } else {
-                    d_row.copy_from_slice(&row_acc);
+                    let sx = ix as usize * yz;
+                    for dy in 0..5usize {
+                        let iy = y as isize + dy as isize - 2;
+                        if iy < 0 || iy >= ny as isize {
+                            continue;
+                        }
+                        let kbase = (dx * 5 + dy) * 5;
+                        let (k0, k1, k2, k3, k4) = (kw[kbase], kw[kbase + 1], kw[kbase + 2], kw[kbase + 3], kw[kbase + 4]);
+                        let s_row = &inp[sx + iy as usize * nz..sx + (iy as usize + 1) * nz];
+                        if nz >= 4 {
+                            row_acc[0] += k2 * s_row[0] + k3 * s_row[1] + k4 * s_row[2];
+                            row_acc[1] += k1 * s_row[0] + k2 * s_row[1] + k3 * s_row[2] + k4 * s_row[3];
+                            let n_mid = nz - 4;
+                            let acc = &mut row_acc[2..2 + n_mid];
+                            let s0 = &s_row[0..n_mid];
+                            let s1 = &s_row[1..1 + n_mid];
+                            let s2 = &s_row[2..2 + n_mid];
+                            let s3 = &s_row[3..3 + n_mid];
+                            let s4 = &s_row[4..4 + n_mid];
+                            for z in 0..n_mid {
+                                acc[z] += k0 * s0[z] + k1 * s1[z] + k2 * s2[z] + k3 * s3[z] + k4 * s4[z];
+                            }
+                            row_acc[nz - 2] += k0 * s_row[nz - 4] + k1 * s_row[nz - 3] + k2 * s_row[nz - 2] + k3 * s_row[nz - 1];
+                            row_acc[nz - 1] += k0 * s_row[nz - 3] + k1 * s_row[nz - 2] + k2 * s_row[nz - 1];
+                        } else {
+                            for z in 0..nz {
+                                let mut a = 0.0f32;
+                                for dz in 0..5usize {
+                                    let iz = z as isize + dz as isize - 2;
+                                    if iz >= 0 && iz < nz as isize {
+                                        a += kw[kbase + dz] * s_row[iz as usize];
+                                    }
+                                }
+                                row_acc[z] += a;
+                            }
+                        }
+                    }
+                }
+                let d_row = &mut dst[xbase + y * nz..xbase + (y + 1) * nz];
+                match act {
+                    1 => for z in 0..nz { d_row[z] = row_acc[z].max(0.0); },
+                    2 => for z in 0..nz { d_row[z] = row_acc[z].max(0.1 * row_acc[z]); },
+                    _ => d_row.copy_from_slice(&row_acc),
                 }
             }
         }
@@ -953,7 +1177,7 @@ fn conv3_dw(src: &Tensor, w: &[f32], b: &[f32], relu: bool) -> Tensor {
 /// L1-packed 4x16 1x1x1 pointwise convolution (`C = bias + W @ X`).
 /// Packs 16 spatial columns into a 2-16 KB L1 buffer once and multiplies all `c_out` rows,
 /// completely eliminating stride-`vol` (up to 1 MB) TLB and cache misses!
-fn conv1(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> Tensor {
+fn conv1(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], act: u8) -> Tensor {
     let vol = src.vol();
     let c_in = src.c;
     // Choose tile width (multiple of 16) giving ~32-64 parallel tasks across vol
@@ -965,6 +1189,7 @@ fn conv1(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> Tensor
         let col_start = ti * tile_n;
         let tn = (vol - col_start).min(tile_n);
         let mut b_pack = vec![0.0f32; c_in * 16];
+        let mut scratch = if c_in > 640 { vec![0.0f32; c_out * 16] } else { Vec::new() };
         let mut out_t = vec![0.0f32; c_out * tn];
         let mut p_off = 0usize;
         while p_off < tn {
@@ -978,7 +1203,7 @@ fn conv1(src: &Tensor, c_out: usize, w: &[f32], b: &[f32], relu: bool) -> Tensor
                     dst[rem..16].fill(0.0);
                 }
             }
-            gemm_all_oc_panel16(w, &b_pack, b, &mut out_t, c_out, c_in, tn, p_off, rem, relu);
+            gemm_all_oc_panel16(w, &b_pack, b, &mut out_t, &mut scratch, c_out, c_in, tn, p_off, rem, act);
             p_off += 16;
         }
         out_t
@@ -1048,6 +1273,260 @@ fn upsample2_concat(low: &Tensor, skip: Tensor) -> Result<Tensor, String> {
     });
     data[low.c * hi_vol..].copy_from_slice(&skip.data);
     Ok(Tensor { c: low.c + skip.c, dims, data })
+}
+
+/// 2x trilinear upsample (`align_corners=False`, exact PyTorch parity) + concat with `skip`.
+/// Separable 1D linear passes (Z -> Y -> X) per channel: for output idx `i in 0..2L`,
+/// continuous coordinate `u = 0.5 * i - 0.25` clamped to `[0, L - 1]`.
+fn upsample2_trilinear_concat(low: &Tensor, skip: Tensor) -> Result<Tensor, String> {
+    let [lx, ly, lz] = low.dims;
+    let dims = [lx * 2, ly * 2, lz * 2];
+    if skip.dims != dims {
+        return Err("M1 net: skip connection size mismatch".into());
+    }
+    let (ox, oy, oz) = (dims[0], dims[1], dims[2]);
+    let (low_vol, hi_vol) = (lx * ly * lz, ox * oy * oz);
+    let mut data = vec![0.0f32; (low.c + skip.c) * hi_vol];
+
+    // Precompute (idx0, idx1, w0, w1) tables for 1D 2x linear upsampling
+    let mk_tbl = |n: usize| -> Vec<(usize, usize, f32, f32)> {
+        (0..2 * n)
+            .map(|i| {
+                let u = (0.5 * i as f32 - 0.25).clamp(0.0, (n - 1) as f32);
+                let i0 = u.floor() as usize;
+                let i1 = (i0 + 1).min(n - 1);
+                let w1 = u - i0 as f32;
+                (i0, i1, 1.0 - w1, w1)
+            })
+            .collect()
+    };
+    let tx = mk_tbl(lx);
+    let ty = mk_tbl(ly);
+    let tz = mk_tbl(lz);
+
+    for_each_chunk_mut(&mut data[..low.c * hi_vol], hi_vol, |ch, dst| {
+        let inp = &low.data[ch * low_vol..(ch + 1) * low_vol];
+        // Streaming 2-plane separable upsampling (Z -> Y per input x-slice, then X blend):
+        // keeps scratch tiny (2 * oy * oz floats <= 30 KB, 100% L1/L2 cache-hot!)
+        let yz_o = oy * oz;
+        let mut tmp_z = vec![0.0f32; ly * oz];
+        let mut plane0 = vec![0.0f32; yz_o];
+        let mut plane1 = vec![0.0f32; yz_o];
+        let fill_yz = |x_in: usize, tmp_z: &mut [f32], plane: &mut [f32]| {
+            for y in 0..ly {
+                let s = &inp[(x_in * ly + y) * lz..(x_in * ly + y + 1) * lz];
+                let d = &mut tmp_z[y * oz..(y + 1) * oz];
+                for (z, &(z0, z1, w0, w1)) in tz.iter().enumerate() {
+                    d[z] = w0 * s[z0] + w1 * s[z1];
+                }
+            }
+            for (y, &(y0, y1, w0, w1)) in ty.iter().enumerate() {
+                let r0 = &tmp_z[y0 * oz..(y0 + 1) * oz];
+                let r1 = &tmp_z[y1 * oz..(y1 + 1) * oz];
+                let dr = &mut plane[y * oz..(y + 1) * oz];
+                for z in 0..oz {
+                    dr[z] = w0 * r0[z] + w1 * r1[z];
+                }
+            }
+        };
+        let mut cached0 = usize::MAX;
+        let mut cached1 = usize::MAX;
+        for (x, &(x0, x1, w0, w1)) in tx.iter().enumerate() {
+            if x0 != cached0 {
+                if x0 == cached1 {
+                    std::mem::swap(&mut plane0, &mut plane1);
+                    std::mem::swap(&mut cached0, &mut cached1);
+                } else {
+                    fill_yz(x0, &mut tmp_z, &mut plane0);
+                    cached0 = x0;
+                }
+            }
+            let dp = &mut dst[x * yz_o..(x + 1) * yz_o];
+            if x1 == x0 {
+                dp.copy_from_slice(&plane0);
+            } else {
+                if x1 != cached1 {
+                    fill_yz(x1, &mut tmp_z, &mut plane1);
+                    cached1 = x1;
+                }
+                for i in 0..yz_o {
+                    dp[i] = w0 * plane0[i] + w1 * plane1[i];
+                }
+            }
+        }
+    });
+    data[low.c * hi_vol..].copy_from_slice(&skip.data);
+    Ok(Tensor { c: low.c + skip.c, dims, data })
+}
+
+/// Squeeze-and-Excitation in place: global avg pool -> Linear(c->mid) -> act -> Linear(mid->c) -> sigmoid * x.
+fn se_apply(t: &mut Tensor, mid: usize, act: u8, w1: &[f32], b1: &[f32], w2: &[f32], b2: &[f32]) {
+    let c = t.c;
+    let vol = t.vol();
+    let inv_vol = 1.0 / vol as f64;
+    let mut g = vec![0.0f32; c];
+    for ch in 0..c {
+        let sum: f64 = t.data[ch * vol..(ch + 1) * vol].iter().map(|&v| v as f64).sum();
+        g[ch] = (sum * inv_vol) as f32;
+    }
+    let mut h = vec![0.0f32; mid];
+    for m in 0..mid {
+        let mut s = b1[m];
+        let row = &w1[m * c..(m + 1) * c];
+        for ch in 0..c {
+            s += row[ch] * g[ch];
+        }
+        h[m] = apply_act(s, act);
+    }
+    let mut scale = vec![0.0f32; c];
+    for ch in 0..c {
+        let mut s = b2[ch];
+        let row = &w2[ch * mid..(ch + 1) * mid];
+        for m in 0..mid {
+            s += row[m] * h[m];
+        }
+        scale[ch] = 1.0 / (1.0 + (-s).exp());
+    }
+    for_each_chunk_mut(&mut t.data, vol, |ch, dst| {
+        let sc = scale[ch];
+        for v in dst.iter_mut() {
+            *v *= sc;
+        }
+    });
+}
+
+/// 3D Global Multi-Head Self-Attention in place (exact parity with `train_m1_unet_v8.py::MHSA3d`):
+///   pos = pos_w @ [x, y, z, x^2, y^2, z^2]
+///   h   = LayerNorm(t + pos, eps=1e-5)
+///   qkv = conv1(h, 3*c) -> multi-head scaled dot-product attention -> conv1(out, c) -> residual add.
+fn mhsa_apply(
+    t: &mut Tensor,
+    n_heads: usize,
+    pos_w: &[f32],
+    ln_w: &[f32],
+    ln_b: &[f32],
+    qkv_w: &[f32],
+    qkv_b: &[f32],
+    out_w: &[f32],
+    out_b: &[f32],
+) {
+    let c = t.c;
+    let [nx, ny, nz] = t.dims;
+    let n = nx * ny * nz;
+    let head_dim = c / n_heads;
+    let scale = 1.0 / (head_dim as f32).sqrt();
+
+    // 1. Add 6-feature 3D positional projection & apply per-token LayerNorm into channel-first `[C, N]`
+    let mut h_data = vec![0.0f32; c * n];
+    let coord = |i: usize, len: usize| ((i as f32 + 0.5) / len as f32) * 2.0 - 1.0;
+    let mut tok_buf = vec![0.0f32; c];
+    for x in 0..nx {
+        let gx = coord(x, nx);
+        let gx2 = gx * gx;
+        for y in 0..ny {
+            let gy = coord(y, ny);
+            let gy2 = gy * gy;
+            for z in 0..nz {
+                let gz = coord(z, nz);
+                let f6 = [gx, gy, gz, gx2, gy2, gz * gz];
+                let p = (x * ny + y) * nz + z;
+                let mut sum = 0.0f64;
+                for ch in 0..c {
+                    let pw = &pos_w[ch * 6..(ch + 1) * 6];
+                    let pos_v = pw[0] * f6[0] + pw[1] * f6[1] + pw[2] * f6[2]
+                        + pw[3] * f6[3] + pw[4] * f6[4] + pw[5] * f6[5];
+                    let v = t.data[ch * n + p] + pos_v;
+                    tok_buf[ch] = v;
+                    sum += v as f64;
+                }
+                let mean = sum / c as f64;
+                let mut vsum = 0.0f64;
+                for ch in 0..c {
+                    let d = tok_buf[ch] as f64 - mean;
+                    vsum += d * d;
+                }
+                let inv_std = (1.0 / (vsum / c as f64 + 1e-5).sqrt()) as f32;
+                let mean_f = mean as f32;
+                for ch in 0..c {
+                    h_data[ch * n + p] = (tok_buf[ch] - mean_f) * inv_std * ln_w[ch] + ln_b[ch];
+                }
+            }
+        }
+    }
+
+    // 2. QKV linear projection via L1-packed SGEMM (`conv1` on `[C, 1, 1, N]` -> `[3*C, 1, 1, N]`)
+    let h_tens = Tensor { c, dims: [1, 1, n], data: h_data };
+    let qkv = conv1(&h_tens, 3 * c, qkv_w, qkv_b, 0);
+
+    // 3. Multi-head scaled dot-product attention, parallelized across heads
+    let head_outs = crate::img::map_range(n_heads, |hd| {
+        let q_ch0 = hd * head_dim;
+        let k_ch0 = c + hd * head_dim;
+        let v_ch0 = 2 * c + hd * head_dim;
+        // Pack token-major [N, D] for contiguous dot products (L1/L2 hot!)
+        let mut qh = vec![0.0f32; n * head_dim];
+        let mut kh = vec![0.0f32; n * head_dim];
+        let mut vh = vec![0.0f32; n * head_dim];
+        for d in 0..head_dim {
+            let qs = &qkv.data[(q_ch0 + d) * n..(q_ch0 + d + 1) * n];
+            let ks = &qkv.data[(k_ch0 + d) * n..(k_ch0 + d + 1) * n];
+            let vs = &qkv.data[(v_ch0 + d) * n..(v_ch0 + d + 1) * n];
+            for i in 0..n {
+                qh[i * head_dim + d] = qs[i];
+                kh[i * head_dim + d] = ks[i];
+                vh[i * head_dim + d] = vs[i];
+            }
+        }
+        let mut out_h = vec![0.0f32; head_dim * n]; // channel-first [D, N]
+        let mut scores = vec![0.0f32; n];
+        let mut acc = vec![0.0f32; head_dim];
+        for i in 0..n {
+            let qi = &qh[i * head_dim..(i + 1) * head_dim];
+            let mut max_s = f32::NEG_INFINITY;
+            for j in 0..n {
+                let kj = &kh[j * head_dim..(j + 1) * head_dim];
+                let mut dot = 0.0f32;
+                for d in 0..head_dim {
+                    dot += qi[d] * kj[d];
+                }
+                let s = dot * scale;
+                scores[j] = s;
+                if s > max_s {
+                    max_s = s;
+                }
+            }
+            let mut denom = 0.0f32;
+            for s in &mut scores {
+                *s = (*s - max_s).exp();
+                denom += *s;
+            }
+            let inv_d = 1.0 / denom;
+            acc.fill(0.0);
+            for j in 0..n {
+                let w = scores[j] * inv_d;
+                let vj = &vh[j * head_dim..(j + 1) * head_dim];
+                for d in 0..head_dim {
+                    acc[d] += w * vj[d];
+                }
+            }
+            for d in 0..head_dim {
+                out_h[d * n + i] = acc[d];
+            }
+        }
+        out_h
+    });
+
+    // 4. Concatenate heads -> `[C, N]`, apply out_proj via `conv1`, and residual-add into `t`
+    let mut attn_data = vec![0.0f32; c * n];
+    for (hd, out_h) in head_outs.into_iter().enumerate() {
+        let ch0 = hd * head_dim;
+        attn_data[ch0 * n..(ch0 + head_dim) * n].copy_from_slice(&out_h);
+    }
+    let attn_tens = Tensor { c, dims: [1, 1, n], data: attn_data };
+    let proj = conv1(&attn_tens, c, out_w, out_b, 0);
+    for (dst, &p) in t.data.iter_mut().zip(&proj.data) {
+        *dst += p;
+    }
 }
 
 fn append_coords(mut t: Tensor) -> Tensor {
@@ -1124,10 +1603,15 @@ pub struct Vm {
 }
 
 impl Vm {
-    /// `master` is `[2, 128, 160, 96]` from `sample_master`.
+    /// Legacy 2-channel constructor (`master` is `[2, 128, 160, 96]`).
     pub fn new(master: Vec<f32>) -> Self {
+        Self::new_with_channels(master, 2)
+    }
+
+    /// `master` is `[in_ch, 128, 160, 96]` from `sample_master_ch`.
+    pub fn new_with_channels(master: Vec<f32>, in_ch: usize) -> Self {
         Self {
-            cur: Tensor { c: 2, dims: MASTER_DIMS, data: master },
+            cur: Tensor { c: in_ch, dims: MASTER_DIMS, data: master },
             slots: Default::default(),
             pc: 0,
         }
@@ -1144,23 +1628,35 @@ impl Vm {
         };
         let bad = || format!("M1 net: op {} does not fit its input", self.pc);
         match op {
-            Op::Conv { c_in, c_out, relu, w, b } => {
+            Op::Conv { c_in, c_out, act, w, b } => {
                 if *c_in != self.cur.c {
                     return Err(bad());
                 }
-                self.cur = conv3_full(&self.cur, *c_out, w, b, *relu);
+                self.cur = conv3_full(&self.cur, *c_out, w, b, *act);
             }
-            Op::Dw { c, relu, w, b } => {
+            Op::Dw { c, act, w, b } => {
                 if *c != self.cur.c {
                     return Err(bad());
                 }
-                self.cur = conv3_dw(&self.cur, w, b, *relu);
+                self.cur = conv3_dw(&self.cur, w, b, *act, 1);
             }
-            Op::Pw { c_in, c_out, relu, w, b } => {
+            Op::Dw2 { c, act, w, b } => {
+                if *c != self.cur.c {
+                    return Err(bad());
+                }
+                self.cur = conv3_dw(&self.cur, w, b, *act, 2);
+            }
+            Op::Dw5 { c, act, w, b } => {
+                if *c != self.cur.c {
+                    return Err(bad());
+                }
+                self.cur = conv3_dw5(&self.cur, w, b, *act);
+            }
+            Op::Pw { c_in, c_out, act, w, b } => {
                 if *c_in != self.cur.c {
                     return Err(bad());
                 }
-                self.cur = conv1(&self.cur, *c_out, w, b, *relu);
+                self.cur = conv1(&self.cur, *c_out, w, b, *act);
             }
             Op::Pool => self.cur = max_pool2(&self.cur),
             Op::Save(s) => {
@@ -1170,13 +1666,19 @@ impl Vm {
                 let skip = self.slots[*s].take().ok_or_else(bad)?;
                 self.cur = upsample2_concat(&self.cur, skip)?;
             }
-            Op::Add(s) => {
-                let other = self.slots[*s].take().ok_or_else(bad)?;
+            Op::UpCatTri(s) => {
+                let skip = self.slots[*s].take().ok_or_else(bad)?;
+                self.cur = upsample2_trilinear_concat(&self.cur, skip)?;
+            }
+            Op::Add { slot, act } => {
+                let other = self.slots[*slot].take().ok_or_else(bad)?;
                 if other.c != self.cur.c || other.dims != self.cur.dims {
                     return Err(bad());
                 }
-                for (a, b) in self.cur.data.iter_mut().zip(&other.data) {
-                    *a += *b;
+                match *act {
+                    1 => for (a, b) in self.cur.data.iter_mut().zip(&other.data) { *a = (*a + *b).max(0.0); },
+                    2 => for (a, b) in self.cur.data.iter_mut().zip(&other.data) { let s = *a + *b; *a = s.max(0.1 * s); },
+                    _ => for (a, b) in self.cur.data.iter_mut().zip(&other.data) { *a += *b; },
                 }
             }
             Op::Coord => {
@@ -1189,6 +1691,23 @@ impl Vm {
                     return Err(bad());
                 }
                 self.cur = depth_to_space(&self.cur);
+            }
+            Op::MirrorCat => {
+                let fl = flip_x(&self.cur.data, self.cur.c, self.cur.dims);
+                self.cur.data.extend_from_slice(&fl);
+                self.cur.c *= 2;
+            }
+            Op::Se { c, mid, act, w1, b1, w2, b2 } => {
+                if *c != self.cur.c {
+                    return Err(bad());
+                }
+                se_apply(&mut self.cur, *mid, *act, w1, b1, w2, b2);
+            }
+            Op::Mhsa { c, n_heads, pos_w, ln_w, ln_b, qkv_w, qkv_b, out_w, out_b } => {
+                if *c != self.cur.c {
+                    return Err(bad());
+                }
+                mhsa_apply(&mut self.cur, *n_heads, pos_w, ln_w, ln_b, qkv_w, qkv_b, out_w, out_b);
             }
         }
         self.pc += 1;
@@ -1239,7 +1758,7 @@ fn flip_x(data: &[f32], c: usize, dims: [usize; 3]) -> Vec<f32> {
 /// and averages the two answers.
 pub fn forward_m1(master: &[f32], w: &M1Weights, tta: bool) -> Result<(Vec<f32>, Vec<f32>), String> {
     let run = |m: Vec<f32>| -> Result<(Vec<f32>, Vec<f32>), String> {
-        let mut vm = Vm::new(m);
+        let mut vm = Vm::new_with_channels(m, w.in_ch);
         while !vm.done(w) {
             vm.step(w)?;
         }
@@ -1247,7 +1766,7 @@ pub fn forward_m1(master: &[f32], w: &M1Weights, tta: bool) -> Result<(Vec<f32>,
     };
     let (mut pl, mut pr) = run(master.to_vec())?;
     if tta {
-        let (ml, mr) = run(flip_x(master, 2, MASTER_DIMS))?;
+        let (ml, mr) = run(flip_x(master, w.in_ch, MASTER_DIMS))?;
         merge_flipped(&mut pl, &mut pr, &ml, &mr);
     }
     Ok((pl, pr))
@@ -1276,15 +1795,17 @@ pub struct M1Stats {
 /// Probability threshold of the final mask.
 pub const PROB_THR: f32 = 0.5;
 
-/// Tissue range of the final mask, in smoothed HU on the scale of a plain CT (see
-/// `refine_m1_fullres` for how the lower end follows the scan's contrast).
+/// Lower bound of normal brain tissue at the fringe (shifted HU); high-confidence core voxels
+/// (`p >= CORE_PROB_THR`) allow hypodense acute/chronic infarct tissue down to `CORE_LO_HU`.
 pub const TISSUE_LO_HU: f32 = 16.0;
 pub const TISSUE_HI_HU: f32 = 78.0;
+pub const CORE_PROB_THR: f32 = 0.72;
+pub const CORE_LO_HU: f32 = 4.0;
 
 /// Turn master-grid probabilities into a native-resolution label volume:
-/// upsample, keep brain tissue only (smoothed HU between the CSF / white matter midpoint and
-/// 78 after the scan's `hu_shift`, so sulcal CSF, old infarct cavities, bone and
-/// contrast-filled vessels drop out), close 1-voxel pinholes and drop specks.
+/// upsample, gate to brain tissue (contrast-scaled upper bound preserves enhanced CTA cortex while
+/// excluding bone/bright arteries; confidence-coupled lower bound preserves hypodense stroke core
+/// inside M1 while trimming sulcal CSF along the boundary fringe), close 1-voxel pinholes and drop specks.
 pub fn refine_m1_fullres(
     vol: &dyn VolumeGrid,
     ic: &IcBox,
@@ -1370,12 +1891,14 @@ pub fn refine_m1_fullres(
     let sig = |a: usize| if sp[a] < 1.2 { 0.8 / sp[a] } else { 0.0 };
     let smooth = gaussian_filter_3d(&clipped, cdims, [sig(0), sig(1), sig(2)]);
 
-    // Lower bound of brain tissue. `clipped` is on the shifted scale (brain median of a plain
-    // CT), but contrast lifts cortex far more than white matter and leaves CSF where it was,
-    // so a fixed bound on that scale cuts unenhanced white matter out of a CTA. Measured on
-    // 298 scans (ventricles and white matter of each scan's own SynthSeg labels): the middle
-    // between CSF and white matter sits at 16 + 2/3 * hu_shift on the scan's own scale.
-    let lower = TISSUE_LO_HU - ic.hu_shift / 3.0;
+    // Contrast-aware upper bound + confidence-coupled lower bound (benchmarked on all 298 ISLES'24 scans):
+    //   - High-contrast CTAs lift cortical gray matter above 78 HU shifted, so upper scales by 1.5 * max(0, hu_shift)
+    //     up to 140 HU while `raw < 250` strictly rejects bone and bright large arteries.
+    //   - On the low-confidence boundary fringe (`0.50 <= p < 0.72`), `lower = 16 - hu_shift/3` trims sulcal CSF.
+    //   - Deep inside the confident gyral core (`p >= 0.72`), `CORE_LO_HU = 4.0` preserves hypodense acute/chronic
+    //     ischemic infarct within M1 while still excluding air/surgical cavities.
+    let lower_fringe = TISSUE_LO_HU - ic.hu_shift / 3.0;
+    let upper_hi = (TISSUE_HI_HU + 1.5 * ic.hu_shift.max(0.0)).min(140.0);
     // 3. upsample the probabilities onto the crop, gated to brain tissue
     let mut lab = vec![0u8; c_tot]; // 1 = left, 2 = right
     let mut tissue = vec![false; c_tot];
@@ -1383,16 +1906,21 @@ pub fn refine_m1_fullres(
         for ly in 0..cy {
             for lz in 0..cz {
                 let p = (lx * cy + ly) * cz + lz;
-                if !(smooth[p] >= lower && smooth[p] <= TISSUE_HI_HU && raw[p] - ic.hu_shift < 200.0) {
+                if !(smooth[p] <= upper_hi && raw[p] < 250.0 && smooth[p] >= CORE_LO_HU) {
                     continue;
                 }
-                tissue[p] = true;
                 let w = mat4_mul_pt(&affine, [(clo[0] + lx) as f64, (clo[1] + ly) as f64, (clo[2] + lz) as f64]);
                 let fx = (w[0] - ic.lo_w[0]) / span[0] * bx as f64 - 0.5;
                 let fy = (w[1] - ic.lo_w[1]) / span[1] * by as f64 - 0.5;
                 let fz = (w[2] - ic.lo_w[2]) / span[2] * bz as f64 - 0.5;
                 let pl = trilinear_sample_c(prob_l, MASTER_DIMS, fx, fy, fz, 0.0);
                 let pr = trilinear_sample_c(prob_r, MASTER_DIMS, fx, fy, fz, 0.0);
+                let pmax = pl.max(pr);
+                let lower = if pmax >= CORE_PROB_THR { CORE_LO_HU } else { lower_fringe };
+                if smooth[p] < lower {
+                    continue;
+                }
+                tissue[p] = true;
                 if pl >= PROB_THR && pl > pr {
                     lab[p] = 1;
                 } else if pr >= PROB_THR {
@@ -1478,9 +2006,9 @@ impl M1Session {
                 Ok(0.04)
             }
             Phase::Master { ic } => {
-                let master = sample_master(vol, &ic)?;
+                let master = sample_master_for_weights(vol, &ic, w)?;
                 let keep = self.tta.then(|| master.clone());
-                self.phase = Phase::Net { ic, master: keep, vm: Vm::new(master), first: None };
+                self.phase = Phase::Net { ic, master: keep, vm: Vm::new_with_channels(master, w.in_ch), first: None };
                 Ok(0.12)
             }
             Phase::Net { ic, master, mut vm, first } => {
@@ -1495,8 +2023,8 @@ impl M1Session {
                 let (pl, pr) = vm.into_lr_probs(w)?;
                 self.phase = match (first, master) {
                     (None, Some(m)) => {
-                        let flipped = flip_x(&m, 2, MASTER_DIMS);
-                        Phase::Net { ic, master: None, vm: Vm::new(flipped), first: Some((pl, pr)) }
+                        let flipped = flip_x(&m, w.in_ch, MASTER_DIMS);
+                        Phase::Net { ic, master: None, vm: Vm::new_with_channels(flipped, w.in_ch), first: Some((pl, pr)) }
                     }
                     (Some((mut fl, mut fr)), _) => {
                         merge_flipped(&mut fl, &mut fr, &pl, &pr);
@@ -1584,7 +2112,7 @@ mod tests {
             let src = Tensor { c: c_in, dims, data: mk(c_in * 120, 1) };
             let w = mk(c_out * c_in * 27, 2);
             let b = mk(c_out, 3);
-            let got = conv3_full(&src, c_out, &w, &b, true).data;
+            let got = conv3_full(&src, c_out, &w, &b, 1).data;
             let exp = naive_conv3(&src, c_out, &w, &b, true);
             let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(max_d < 1e-4, "conv3_full small max_d = {max_d}");
@@ -1598,12 +2126,12 @@ mod tests {
             let src = Tensor { c: c_in, dims, data: mk(c_in * vol, 11) };
             let w = mk(c_out * c_in * 27, 12);
             let b = mk(c_out, 13);
-            let got = conv3_full(&src, c_out, &w, &b, false).data;
+            let got = conv3_full(&src, c_out, &w, &b, 0).data;
             let exp = naive_conv3(&src, c_out, &w, &b, false);
             let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(max_d < 1e-4, "conv3_full large nz={nz} max_d = {max_d}");
         }
-        // 3. conv1
+        // 3. conv1 (ReLU & LeakyReLU)
         {
             let dims = [8, 10, 6];
             let c_in = 32;
@@ -1611,20 +2139,26 @@ mod tests {
             let src = Tensor { c: c_in, dims, data: mk(c_in * 480, 21) };
             let w = mk(c_out * c_in, 22);
             let b = mk(c_out, 23);
-            let got = conv1(&src, c_out, &w, &b, true).data;
+            let got = conv1(&src, c_out, &w, &b, 1).data;
             let exp = naive_conv1(&src, c_out, &w, &b, true);
             let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(max_d < 1e-4, "conv1 max_d = {max_d}");
+            let got_lr = conv1(&src, c_out, &w, &b, 2).data;
+            let raw = naive_conv1(&src, c_out, &w, &b, false);
+            let exp_lr: Vec<f32> = raw.iter().map(|&v| if v >= 0.0 { v } else { 0.1 * v }).collect();
+            let max_lr = got_lr.iter().zip(&exp_lr).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(max_lr < 1e-4, "conv1 leaky_relu max_d = {max_lr}");
         }
-        // 3b. conv3_dw
-        {
+        // 3b. conv3_dw (dil=1 & dil=2)
+        for &dil in &[1usize, 2usize] {
             let dims = [6, 7, 8];
             let c = 5;
             let vol = 6 * 7 * 8;
-            let src = Tensor { c, dims, data: mk(c * vol, 25) };
-            let w = mk(c * 27, 26);
-            let b = mk(c, 27);
-            let got = conv3_dw(&src, &w, &b, true).data;
+            let src = Tensor { c, dims, data: mk(c * vol, 25 + dil) };
+            let w = mk(c * 27, 26 + dil);
+            let b = mk(c, 27 + dil);
+            let act = if dil == 1 { 1u8 } else { 2u8 };
+            let got = conv3_dw(&src, &w, &b, act, dil).data;
             let mut exp = vec![0.0f32; c * vol];
             for ch in 0..c {
                 for x in 0..dims[0] {
@@ -1632,26 +2166,206 @@ mod tests {
                         for z in 0..dims[2] {
                             let mut s = b[ch];
                             for dx in 0..3isize {
-                                let ix = x as isize + dx - 1;
+                                let ix = x as isize + (dx - 1) * dil as isize;
                                 if ix < 0 || ix >= dims[0] as isize { continue; }
                                 for dy in 0..3isize {
-                                    let iy = y as isize + dy - 1;
+                                    let iy = y as isize + (dy - 1) * dil as isize;
                                     if iy < 0 || iy >= dims[1] as isize { continue; }
                                     for dz in 0..3isize {
-                                        let iz = z as isize + dz - 1;
+                                        let iz = z as isize + (dz - 1) * dil as isize;
                                         if iz < 0 || iz >= dims[2] as isize { continue; }
                                         s += w[ch * 27 + (dx as usize * 3 + dy as usize) * 3 + dz as usize]
                                             * src.data[ch * vol + (ix as usize * dims[1] + iy as usize) * dims[2] + iz as usize];
                                     }
                                 }
                             }
-                            exp[ch * vol + (x * dims[1] + y) * dims[2] + z] = s.max(0.0);
+                            exp[ch * vol + (x * dims[1] + y) * dims[2] + z] = apply_act(s, act);
                         }
                     }
                 }
             }
             let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-            assert!(max_d < 1e-4, "conv3_dw max_d = {max_d}");
+            assert!(max_d < 1e-4, "conv3_dw dil={dil} max_d = {max_d}");
+        }
+        // 3c. upsample2_trilinear_concat exact 3D trilinear reference
+        {
+            let low_dims = [4, 5, 3];
+            let hi_dims = [8, 10, 6];
+            let c_lo = 3;
+            let c_sk = 2;
+            let low = Tensor { c: c_lo, dims: low_dims, data: mk(c_lo * 60, 41) };
+            let skip = Tensor { c: c_sk, dims: hi_dims, data: mk(c_sk * 480, 42) };
+            let got = upsample2_trilinear_concat(&low, skip).unwrap();
+            assert_eq!(got.c, c_lo + c_sk);
+            assert_eq!(got.dims, hi_dims);
+            let mut max_d = 0.0f32;
+            for ch in 0..c_lo {
+                let s_ch = &low.data[ch * 60..(ch + 1) * 60];
+                for x in 0..hi_dims[0] {
+                    let ux = (0.5 * x as f32 - 0.25).clamp(0.0, (low_dims[0] - 1) as f32);
+                    let x0 = ux.floor() as usize; let x1 = (x0 + 1).min(low_dims[0] - 1); let wx = ux - x0 as f32;
+                    for y in 0..hi_dims[1] {
+                        let uy = (0.5 * y as f32 - 0.25).clamp(0.0, (low_dims[1] - 1) as f32);
+                        let y0 = uy.floor() as usize; let y1 = (y0 + 1).min(low_dims[1] - 1); let wy = uy - y0 as f32;
+                        for z in 0..hi_dims[2] {
+                            let uz = (0.5 * z as f32 - 0.25).clamp(0.0, (low_dims[2] - 1) as f32);
+                            let z0 = uz.floor() as usize; let z1 = (z0 + 1).min(low_dims[2] - 1); let wz = uz - z0 as f32;
+                            let at = |ix: usize, iy: usize, iz: usize| s_ch[(ix * low_dims[1] + iy) * low_dims[2] + iz];
+                            let exp = (1.0 - wx) * ((1.0 - wy) * ((1.0 - wz) * at(x0, y0, z0) + wz * at(x0, y0, z1))
+                                + wy * ((1.0 - wz) * at(x0, y1, z0) + wz * at(x0, y1, z1)))
+                                + wx * ((1.0 - wy) * ((1.0 - wz) * at(x1, y0, z0) + wz * at(x1, y0, z1))
+                                + wy * ((1.0 - wz) * at(x1, y1, z0) + wz * at(x1, y1, z1)));
+                            let gv = got.data[ch * 480 + (x * hi_dims[1] + y) * hi_dims[2] + z];
+                            max_d = max_d.max((gv - exp).abs());
+                        }
+                    }
+                }
+            }
+            assert!(max_d < 1e-5, "upsample2_trilinear_concat max_d = {max_d}");
+        }
+        // 3d. SE block exact check
+        {
+            let dims = [4, 5, 3];
+            let c = 8;
+            let mid = 4;
+            let vol = 60;
+            let mut t = Tensor { c, dims, data: mk(c * vol, 51) };
+            let orig = t.data.clone();
+            let w1 = mk(mid * c, 52);
+            let b1 = mk(mid, 53);
+            let w2 = mk(c * mid, 54);
+            let b2 = mk(c, 55);
+            se_apply(&mut t, mid, 2, &w1, &b1, &w2, &b2);
+            // Spot-check channel 0 scaling factor is constant across all spatial positions
+            let r0 = t.data[0] / orig[0];
+            for i in 1..vol {
+                if orig[i].abs() > 1e-2 {
+                    assert!(((t.data[i] / orig[i]) - r0).abs() < 1e-5);
+                }
+            }
+        }
+        // 3e. conv3_dw5 exact 5x5x5 depthwise reference
+        {
+            let dims = [6, 7, 8];
+            let c = 4;
+            let vol = 6 * 7 * 8;
+            let src = Tensor { c, dims, data: mk(c * vol, 61) };
+            let w = mk(c * 125, 62);
+            let b = mk(c, 63);
+            let got = conv3_dw5(&src, &w, &b, 2).data;
+            let mut exp = vec![0.0f32; c * vol];
+            for ch in 0..c {
+                for x in 0..dims[0] {
+                    for y in 0..dims[1] {
+                        for z in 0..dims[2] {
+                            let mut s = b[ch];
+                            for dx in 0..5isize {
+                                let ix = x as isize + dx - 2;
+                                if ix < 0 || ix >= dims[0] as isize { continue; }
+                                for dy in 0..5isize {
+                                    let iy = y as isize + dy - 2;
+                                    if iy < 0 || iy >= dims[1] as isize { continue; }
+                                    for dz in 0..5isize {
+                                        let iz = z as isize + dz - 2;
+                                        if iz < 0 || iz >= dims[2] as isize { continue; }
+                                        s += w[ch * 125 + (dx as usize * 5 + dy as usize) * 5 + dz as usize]
+                                            * src.data[ch * vol + (ix as usize * dims[1] + iy as usize) * dims[2] + iz as usize];
+                                    }
+                                }
+                            }
+                            exp[ch * vol + (x * dims[1] + y) * dims[2] + z] = apply_act(s, 2);
+                        }
+                    }
+                }
+            }
+            let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(max_d < 1e-4, "conv3_dw5 max_d = {max_d}");
+        }
+        // 3f. mhsa_apply exact naive 3D attention reference
+        {
+            let dims = [3, 4, 2];
+            let n = 24;
+            let c = 8;
+            let n_heads = 2;
+            let hd_dim = 4;
+            let mut t = Tensor { c, dims, data: mk(c * n, 71) };
+            let orig = t.data.clone();
+            let pos_w = mk(c * 6, 72);
+            let ln_w = mk(c, 73);
+            let ln_b = mk(c, 74);
+            let qkv_w = mk(3 * c * c, 75);
+            let qkv_b = mk(3 * c, 76);
+            let out_w = mk(c * c, 77);
+            let out_b = mk(c, 78);
+            mhsa_apply(&mut t, n_heads, &pos_w, &ln_w, &ln_b, &qkv_w, &qkv_b, &out_w, &out_b);
+
+            // Naive reference
+            let mut h = vec![0.0f32; n * c];
+            for x in 0..dims[0] {
+                let gx = (x as f32 + 0.5) / dims[0] as f32 * 2.0 - 1.0;
+                for y in 0..dims[1] {
+                    let gy = (y as f32 + 0.5) / dims[1] as f32 * 2.0 - 1.0;
+                    for z in 0..dims[2] {
+                        let gz = (z as f32 + 0.5) / dims[2] as f32 * 2.0 - 1.0;
+                        let f6 = [gx, gy, gz, gx * gx, gy * gy, gz * gz];
+                        let p = (x * dims[1] + y) * dims[2] + z;
+                        let mut v = vec![0.0f32; c];
+                        for ch in 0..c {
+                            let mut pv = 0.0f32;
+                            for k in 0..6 { pv += pos_w[ch * 6 + k] * f6[k]; }
+                            v[ch] = orig[ch * n + p] + pv;
+                        }
+                        let mean = v.iter().copied().sum::<f32>() / c as f32;
+                        let var = v.iter().map(|&x| (x - mean) * (x - mean)).sum::<f32>() / c as f32;
+                        let istd = 1.0 / (var + 1e-5).sqrt();
+                        for ch in 0..c {
+                            h[p * c + ch] = (v[ch] - mean) * istd * ln_w[ch] + ln_b[ch];
+                        }
+                    }
+                }
+            }
+            let mut qkv = vec![0.0f32; n * 3 * c];
+            for i in 0..n {
+                for oc in 0..3 * c {
+                    let mut s = qkv_b[oc];
+                    for ic in 0..c { s += qkv_w[oc * c + ic] * h[i * c + ic]; }
+                    qkv[i * 3 * c + oc] = s;
+                }
+            }
+            let mut ao = vec![0.0f32; n * c];
+            let sc = 1.0 / (hd_dim as f32).sqrt();
+            for hd in 0..n_heads {
+                for i in 0..n {
+                    let mut scs = vec![0.0f32; n];
+                    let mut mx = f32::NEG_INFINITY;
+                    for j in 0..n {
+                        let mut d = 0.0f32;
+                        for k in 0..hd_dim {
+                            d += qkv[i * 3 * c + hd * hd_dim + k] * qkv[j * 3 * c + c + hd * hd_dim + k];
+                        }
+                        scs[j] = d * sc;
+                        mx = mx.max(scs[j]);
+                    }
+                    let sm: f32 = scs.iter().map(|&v| (v - mx).exp()).sum();
+                    for k in 0..hd_dim {
+                        let mut s = 0.0f32;
+                        for j in 0..n {
+                            s += ((scs[j] - mx).exp() / sm) * qkv[j * 3 * c + 2 * c + hd * hd_dim + k];
+                        }
+                        ao[i * c + hd * hd_dim + k] = s;
+                    }
+                }
+            }
+            let mut max_d = 0.0f32;
+            for i in 0..n {
+                for oc in 0..c {
+                    let mut s = out_b[oc];
+                    for ic in 0..c { s += out_w[oc * c + ic] * ao[i * c + ic]; }
+                    let exp_v = orig[oc * n + i] + s;
+                    max_d = max_d.max((t.data[oc * n + i] - exp_v).abs());
+                }
+            }
+            assert!(max_d < 1e-4, "mhsa_apply max_d = {max_d}");
         }
         // 4. gaussian_filter_3d with sigmas[2] == 0.0 and r = 7!
         {

@@ -73,6 +73,7 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | tools panel | dot | show / hide that tool's result |
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
+| | `v5` / `v7` / `v8` | pick a motor cortex network and run it |
 | | `run all` | run all three; with both motor cortex results it shows their Dice |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
 | | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
@@ -259,6 +260,18 @@ rather than copied it.
 The shipped network was trained on all subjects but the two demo subjects; on their four scans
 it reaches Dice 0.87 and a surface distance of 0.8 mm. A scan takes 2.5 to 4.5 s in the browser
 and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M weights (5.7 MB as 16-bit floats).
+
+Three networks ship with the viewer; `v5` / `v7` / `v8` on the network row picks one and runs it
+(`v8` is the default, and the numbers in this section are for `v5`).
+
+| | file in `web/models/` | weights | size | Dice vs MRI reference (298 scans, held out per fold) | browser, 0188 CTA |
+|---|---|---|---|---|---|
+| `v5` | `m1_unet3d_v5_f16.bin` | 2.8 M | 5.7 MB | 0.812 | 2.5 s |
+| `v7` | `m1_unet3d_v7_f16.bin` | 8.7 M | 17 MB | 0.825 | 3.2 s |
+| `v8` | `m1_unet3d_f16.bin` | 8.8 M | 17 MB | 0.827 | 4.2 s |
+
+`v7` and `v8` are trained with `tools/m1/train_m1_unet_v7.py` and `train_m1_unet_v8.py`; `v8` adds a
+third input channel (a 10 to 50 HU window that separates grey matter from white matter and fluid).
 
 | check | result |
 |---|---|
