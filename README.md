@@ -51,6 +51,8 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 
 ## Layouts
 
+![2 × 2 layout: 3D, axial, sagittal and coronal, with the crosshair dragged through the head](docs/layout.webp)
+
 `single` (the default) shows the 3D view and one slice, side by side at the same size, with the slice fitted to the head. `2×2` (key `L`) is the layout of a clinical
 workstation: 3D top left, axial top right, sagittal bottom left, coronal bottom right, all on black.
 The three planes are drawn at one scale, fitted to the head rather than to the scanned box, so a
@@ -60,6 +62,18 @@ makes the crosshair lines run straight through from one pane to the next.
 The planes share one crosshair. Each plane has a colour (axial red, coronal green, sagittal blue),
 and a line of that colour in another pane shows where that plane cuts it. One plane is the main one,
 marked `cuts 3d` next to its name: it cuts the 3D view, and it is the one that zooms and shows the artery marks.
+
+Drag the crosshair by its middle to move both lines, or by one line to move that plane; a click puts
+it under the cursor. Anywhere else a drag is window / level, as in the single layout.
+
+## Measuring
+
+![A hand measurement across the head and the closest artery-to-cortex spot, both in gold](docs/measure.webp)
+
+Right-click places a yellow dot; a dashed line then follows the cursor with the distance so far, and a
+second right-click sets it. Dots sit on the slice they were placed on, so a measurement can span slices
+or planes, and it shows in every view. `esc` clears them. The `mma ↔ m1` row of the tools panel finds
+the closest approach of the traced artery to the motor cortex ([below](#measuring-the-artery-to-the-motor-cortex)).
 
 ## Controls
 

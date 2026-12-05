@@ -79,6 +79,7 @@ function bindPane(el, ax, main) {
   el.addEventListener("pointerdown", (e) => {
     if (e.target.closest("button")) return;
     try { el.setPointerCapture(e.pointerId); } catch {}
+    hu.textContent = ""; // the hover readout would go stale during a drag
     const other = e.button !== 0 || e.ctrlKey; // ctrl-click is the Mac right-click
     const part = other || e.shiftKey ? null : grab(e);
     const mode = part !== null ? "cross" : other || e.shiftKey ? "pan" : "wl";
