@@ -1016,7 +1016,7 @@ impl Viewer {
             label_in: &[],
             measure: &[],
             aux: Vec::new(),
-            bg: if self.quad() { [0.0; 3] } else { render::BG },
+            bg: render::BG,
             basis: b,
         };
         let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
@@ -1196,17 +1196,14 @@ impl Viewer {
     }
 
     /// How a plane sits in its pane unzoomed: px per mm, and the image point (0-1, screen
-    /// oriented) at the pane centre. One slice view shows the whole field of view. In the
-    /// 2x2 layout all three planes share one scale, the largest at which the subject (not
-    /// the air around it) fits every pane, and are centred on the subject.
+    /// oriented) at the pane centre. The subject (not the air around it) is fitted to the
+    /// pane and centred. In the 2x2 layout all three planes share one scale, the largest
+    /// at which the subject fits every pane.
     fn pane_home(&self, vol: &Volume, axis: usize) -> (f32, [f32; 2]) {
         let size = vol.size();
         let (hx, vx) = plane(axis);
         let [_, _, w, h] = self.pane_rect(axis);
         let whole = ((w / size[hx]).min(h / size[vx]) * SLICE_FIT, [0.5; 2]);
-        if !self.quad() {
-            return whole;
-        }
         let [lo, hi] = vol.content;
         let ext = [0, 1, 2].map(|i| ((hi[i] - lo[i]) * vol.spacing[i]).max(1.0));
         let mut ppm = f32::MAX;

@@ -68,13 +68,14 @@ header > * { flex: none; }
 #stage {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) var(--ruler) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--ruler) minmax(0, 1fr);
+  background: #000;
   min-height: 0;
 }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #v3, #v2, #ruler { position: relative; overflow: hidden; touch-action: none; }
 #ruler, #v2 { border-left: 1px solid var(--line); }
-#ruler { border-right: 0; background: var(--bg); cursor: ns-resize; }
+#ruler { border-right: 0; background: #000; cursor: ns-resize; }
 #v3 { cursor: row-resize; }
 #v3.pinned { cursor: grab; }
 #v3.drag { cursor: grabbing; }

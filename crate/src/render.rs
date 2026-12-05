@@ -12,7 +12,7 @@ use web_sys::{
     WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject,
 };
 
-pub const BG: [f32; 3] = [0.043, 0.043, 0.047];
+pub const BG: [f32; 3] = [0.0, 0.0, 0.0];
 const BOX_COLOR: [f32; 4] = [0.20, 0.20, 0.21, 1.0];
 const CUT_COLOR: [f32; 4] = [0.95, 0.70, 0.18, 1.0];
 /// Anatomical label polylines: inside the shown slab, and the part cut away.

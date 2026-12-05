@@ -51,7 +51,7 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 
 ## Layouts
 
-`single` (the default) shows the 3D view and one slice. `2×2` (key `Q`) is the layout of a clinical
+`single` (the default) shows the 3D view and one slice, side by side at the same size, with the slice fitted to the head. `2×2` (key `L`) is the layout of a clinical
 workstation: 3D top left, axial top right, sagittal bottom left, coronal bottom right, all on black.
 The three planes are drawn at one scale, fitted to the head rather than to the scanned box, so a
 structure has the same size in each. Axial sits above coronal and sagittal beside coronal, which
@@ -82,7 +82,7 @@ marked `cuts 3d` next to its name: it cuts the 3D view, and it is the one that z
 | | double-click | reset zoom |
 | slice view, cut face in 3D | right-click | place a yellow dot; a dashed line then follows the cursor with the distance so far, and a second right-click sets it. Dots can be on different slices |
 | | `esc` / `backspace` | clear the dots |
-| anywhere | `Q` / `layout` | 2 × 2 layout: axial, sagittal and coronal next to the 3D view |
+| anywhere | `L` / `layout` | 2 × 2 layout: axial, sagittal and coronal next to the 3D view |
 | 2 × 2 layout | drag in a plane | window / level, as in the single layout |
 | | drag the crosshair | its middle moves both lines, one line moves just that plane |
 | | click in a plane | put the crosshair there: the other two planes go to that spot |

@@ -878,7 +878,7 @@ addEventListener("keydown", (e) => {
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") cycleLabels();
-  else if (k === "q") toggle("quad", !state.quad);
+  else if (k === "l") toggle("quad", !state.quad);
   else if (k === "escape" || k === "backspace") clearDots();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
