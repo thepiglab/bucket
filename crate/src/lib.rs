@@ -37,6 +37,10 @@ pub struct Viewer {
     cam: Camera,
     axis: usize,
     slice: usize,
+    /// Slice last shown along each axis; `slice` is the live one for `axis`.
+    cur: [usize; 3],
+    /// Rects of the extra slice panes (2x2 layout), one per axis; zero width = not shown.
+    aux: [[f32; 4]; 3],
     below: bool,
     cap: bool,
     mode: i32,
@@ -86,6 +90,8 @@ impl Viewer {
             cam: Camera { target: [0.0; 3], yaw: 2.0, pitch: 0.45, dist: 600.0, tan_half: 14f32.to_radians().tan() },
             axis: 2,
             slice: 0,
+            cur: [0; 3],
+            aux: [[0.0; 4]; 3],
             below: true,
             cap: true,
             mode: 0,
@@ -182,7 +188,8 @@ impl Viewer {
             }
             self.r.upload_grid(vol).map_err(js)?;
             self.ready = true;
-            self.slice = self.centre_slice();
+            self.cur = [0, 1, 2].map(|a| self.centre_of(a));
+            self.slice = self.cur[self.axis];
             self.reset_view();
         }
         Ok(1.0)
@@ -209,16 +216,78 @@ impl Viewer {
     pub fn set_slice(&mut self, k: i32) {
         if let Some(v) = &self.vol {
             self.slice = k.clamp(0, v.dims[self.axis] as i32 - 1) as usize;
+            self.cur[self.axis] = self.slice;
         }
+    }
+
+    /// Rects (x, y, w, h in CSS px, like `set_layout`) of the extra slice panes for the
+    /// x, y and z planes: 12 numbers, a zero-size rect for a plane that has no pane.
+    pub fn set_aux(&mut self, rects: Vec<f32>) {
+        for a in 0..3 {
+            self.aux[a] = [0, 1, 2, 3].map(|i| rects.get(4 * a + i).copied().unwrap_or(0.0));
+        }
+    }
+
+    /// Slice shown along an axis, whether or not it is the active one.
+    pub fn slice_of(&self, axis: usize) -> u32 {
+        let a = axis.min(2);
+        (if a == self.axis { self.slice } else { self.cur[a] }) as u32
+    }
+
+    pub fn set_slice_of(&mut self, axis: usize, k: i32) {
+        let a = axis.min(2);
+        if let Some(v) = &self.vol {
+            let k = k.clamp(0, v.dims[a] as i32 - 1) as usize;
+            self.cur[a] = k;
+            if a == self.axis {
+                self.slice = k;
+            }
+        }
+    }
+
+    /// A voxel-space point in an extra slice pane: [x, y] in CSS px, or empty.
+    pub fn aux_point(&self, axis: usize, x: f32, y: f32, z: f32) -> Vec<f32> {
+        let a = axis.min(2);
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
+        let [_, _, w, h] = self.aux[a];
+        let s = Self::fit_scale(vol, a, w, h, 1.0);
+        let (hx, vx) = plane(a);
+        let p = [x, y, z];
+        let u = (p[hx] + 0.5) / vol.dims[hx] as f32;
+        let v = (p[vx] + 0.5) / vol.dims[vx] as f32;
+        vec![w * ((0.5 - u) / s[0] + 0.5), h * (0.5 - (v - 0.5) / s[1])]
+    }
+
+    /// Voxel under the cursor in an extra slice pane: [x, y, z], or empty if outside.
+    pub fn aux_probe(&self, axis: usize, x: f32, y: f32) -> Vec<f32> {
+        let a = axis.min(2);
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
+        let [_, _, w, h] = self.aux[a];
+        if w < 1.0 || h < 1.0 {
+            return vec![];
+        }
+        let s = Self::fit_scale(vol, a, w, h, 1.0);
+        let u = 1.0 - ((x / w - 0.5) * s[0] + 0.5);
+        let v = (0.5 - y / h) * s[1] + 0.5;
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            return vec![];
+        }
+        let (hx, vx) = plane(a);
+        let mut i = [0.0f32; 3];
+        i[a] = self.slice_of(a) as f32;
+        i[hx] = (u * vol.dims[hx] as f32).floor();
+        i[vx] = (v * vol.dims[vx] as f32).floor();
+        i.to_vec()
     }
 
     /// Slice along x (0, sagittal), y (1, coronal) or z (2, axial). Keeps the side of the
     /// volume whose cut face is turned toward the camera and returns true when that is
     /// the low-index side.
     pub fn set_axis(&mut self, axis: usize) -> bool {
+        self.cur[self.axis] = self.slice;
         self.axis = axis.min(2);
         self.reset_slice_view();
-        self.slice = self.centre_slice();
+        self.slice = self.cur[self.axis];
         self.below = self.cam.basis().eye[self.axis] > self.subject().0[self.axis];
         self.below
     }
@@ -931,6 +1000,7 @@ impl Viewer {
             label_out: &[],
             label_in: &[],
             measure: &[],
+            aux: Vec::new(),
             basis: b,
         };
         let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
@@ -961,6 +1031,19 @@ impl Viewer {
             let voxel = vol.spacing.iter().cloned().fold(f32::MAX, f32::min);
             frame.step_mm = voxel * if quality == 0 { 1.0 } else { 0.5 };
             frame.slice_scale = self.slice_scale(vol);
+            for a in 0..3 {
+                let [_, _, w, h] = self.aux[a];
+                if a == ax || w < 1.0 || h < 1.0 {
+                    continue;
+                }
+                let (hx, vx) = plane(a);
+                let mut pane = render::Pane { rect: rect(self.aux[a]), scale: Self::fit_scale(vol, a, w, h, 1.0), origin: [0.0; 3], u: [0.0; 3], v: [0.0; 3] };
+                pane.origin[a] = (self.cur[a] as f32 + 0.5) / vol.dims[a] as f32;
+                pane.origin[hx] = 1.0;
+                pane.u[hx] = -1.0;
+                pane.v[vx] = 1.0;
+                frame.aux.push(pane);
+            }
 
             // Box edges, split by whether they lie on a camera-facing face.
             let facing = |axis: usize, sign: f32| sign * b.eye[axis] > half[axis];
@@ -1078,9 +1161,14 @@ impl Viewer {
     /// Maps slice-viewport UV (centred) to image UV, preserving physical aspect.
     fn slice_scale(&self, vol: &Volume) -> [f32; 2] {
         let [_, _, w, h] = self.r2;
+        Self::fit_scale(vol, self.axis, w, h, self.zoom2)
+    }
+
+    /// The same for any plane in a pane of w x h px.
+    fn fit_scale(vol: &Volume, axis: usize, w: f32, h: f32, zoom: f32) -> [f32; 2] {
         let size = vol.size();
-        let (hx, vx) = plane(self.axis);
-        let px_per_mm = (w / size[hx]).min(h / size[vx]) * SLICE_FIT * self.zoom2;
+        let (hx, vx) = plane(axis);
+        let px_per_mm = (w / size[hx]).min(h / size[vx]) * SLICE_FIT * zoom;
         [w / (size[hx] * px_per_mm), h / (size[vx] * px_per_mm)]
     }
 
@@ -1098,10 +1186,10 @@ impl Viewer {
     }
 
     /// Slice through the middle of the subject along the current axis.
-    fn centre_slice(&self) -> usize {
+    fn centre_of(&self, axis: usize) -> usize {
         self.vol.as_ref().map_or(0, |v| {
-            let c = 0.5 * (v.content[0][self.axis] + v.content[1][self.axis]);
-            (c as usize).min(v.dims[self.axis] - 1)
+            let c = 0.5 * (v.content[0][axis] + v.content[1][axis]);
+            (c as usize).min(v.dims[axis] - 1)
         })
     }
 }

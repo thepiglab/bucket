@@ -267,3 +267,22 @@ header > * { flex: none; }
 .dots .far circle { fill: none; stroke: #ffdb38; }
 .dots .open line { stroke-dasharray: 4 3; }
 .dots .open circle:last-of-type { fill: none; stroke: #ffdb38; stroke-width: 1.5; }
+
+/* 2 x 2 layout: axial top left, 3D top right, sagittal bottom left, coronal bottom right.
+   #v2 (the active plane) sits in its plane's cell; that plane's plain pane is hidden. */
+.aux { display: none; position: relative; overflow: hidden; touch-action: none; cursor: crosshair; }
+#stage.quad { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+#stage.quad #ruler { display: none; }
+#stage.quad .aux { display: block; }
+#stage.quad #v3 { grid-area: 1 / 2; }
+#stage.quad .aux[data-ax="2"], #stage.quad.a2 #v2 { grid-area: 1 / 1; }
+#stage.quad .aux[data-ax="0"], #stage.quad.a0 #v2 { grid-area: 2 / 1; }
+#stage.quad .aux[data-ax="1"], #stage.quad.a1 #v2 { grid-area: 2 / 2; }
+#stage.quad.a0 .aux[data-ax="0"], #stage.quad.a1 .aux[data-ax="1"], #stage.quad.a2 .aux[data-ax="2"] { display: none; }
+#stage.quad > section { border: 0; box-shadow: inset 0 0 0 1px var(--line); }
+#stage.quad #v2 { box-shadow: inset 0 0 0 1px var(--pc); }
+#stage.quad #pos::first-line { color: var(--pc); }
+.aux .pn { position: absolute; top: 10px; left: 12px; z-index: 1; color: var(--pc); }
+.aux .pn:hover { color: var(--fg); }
+.cross { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cross line { stroke-width: 1; opacity: 0.75; }

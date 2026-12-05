@@ -49,6 +49,14 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 
 `F` flips which half is kept · `C` toggles the cap (raw slice painted on the cut face).
 
+## Layouts
+
+`single` shows the 3D view and one slice. `2×2` (key `Q`) is the layout of a clinical workstation:
+axial top left, 3D top right, sagittal bottom left, coronal bottom right. The three planes share one
+crosshair. Each plane has a colour (axial red, coronal green, sagittal blue), and a line of that colour
+in another pane shows where that plane cuts it. One plane is the main one, outlined in its colour: it
+is the slice that cuts the 3D view.
+
 ## Controls
 
 | where | input | does |
@@ -70,6 +78,10 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | double-click | reset zoom |
 | slice view, cut face in 3D | right-click | place a yellow dot; a dashed line then follows the cursor with the distance so far, and a second right-click sets it. Dots can be on different slices |
 | | `esc` / `backspace` | clear the dots |
+| anywhere | `Q` / `layout` | 2 × 2 layout: axial, sagittal and coronal next to the 3D view |
+| 2 × 2 layout | click or drag in a plane | move the crosshair: the other two planes jump to that spot |
+| | wheel over a plane | step that plane |
+| | click a plane's name / double-click it | make it the main plane (it cuts the 3D view and takes window drag, hover and measuring) |
 | anywhere | `H` | help overlay |
 | | `M` | cycle labels: MMA only / M1 network only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |

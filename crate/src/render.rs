@@ -75,6 +75,15 @@ impl Prog {
 }
 
 /// Everything one frame needs. Rects are device pixels in GL convention (x, y, w, h).
+/// One extra slice pane: where it is and which plane of the volume it shows.
+pub struct Pane {
+    pub rect: [i32; 4],
+    pub scale: [f32; 2],
+    pub origin: V3,
+    pub u: V3,
+    pub v: V3,
+}
+
 pub struct Frame<'a> {
     pub vol: Option<&'a Volume>,
     pub canvas: [i32; 2],
@@ -109,6 +118,8 @@ pub struct Frame<'a> {
     pub label_in: &'a [f32],
     /// Shortest-distance measurement caliper lines (world-space xyz pairs).
     pub measure: &'a [f32],
+    /// Extra slice panes (2x2 layout), drawn unzoomed and centred.
+    pub aux: Vec<Pane>,
 }
 
 pub struct Renderer {
@@ -480,6 +491,17 @@ impl Renderer {
             p.v3(&gl, "uBg", BG);
             gl.bind_vertex_array(Some(&self.empty_vao));
             gl.draw_arrays(GL::TRIANGLES, 0, 3);
+            for pane in &f.aux {
+                let [x, y, w, h] = pane.rect;
+                gl.viewport(x, y, w, h);
+                gl.scissor(x, y, w, h);
+                p.v2(&gl, "uScale", pane.scale[0], pane.scale[1]);
+                p.v2(&gl, "uCentre", 0.5, 0.5);
+                p.v3(&gl, "uOrigin", pane.origin);
+                p.v3(&gl, "uU", pane.u);
+                p.v3(&gl, "uV", pane.v);
+                gl.draw_arrays(GL::TRIANGLES, 0, 3);
+            }
         }
         gl.disable(GL::SCISSOR_TEST);
         gl.bind_vertex_array(None);

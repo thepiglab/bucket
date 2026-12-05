@@ -25,9 +25,72 @@ await init();
 const viewer = new Viewer(canvas);
 window.viewer = viewer; // for the console
 
+// ---- 2 x 2 layout: the three planes and the 3D view, as on a clinical workstation ----
+// The active plane keeps the full slice view (#v2: window drag, hover, measuring, labels) and
+// cuts the 3D view. The other two get a plain pane each. All three share one crosshair:
+// a coloured line in a pane marks where that colour's plane cuts it.
+const PLANES = [{ name: "sagittal", color: "#5aa9ff" }, { name: "coronal", color: "#6cc24a" }, { name: "axial", color: "#f0604d" }];
+const PLANE_AXES = [[1, 2], [0, 2], [0, 1]]; // screen-horizontal and vertical volume axis of each plane
+const auxEl = PLANES.map(({ name, color }, a) => {
+  const el = document.createElement("section");
+  el.className = "aux";
+  el.dataset.ax = a;
+  el.style.setProperty("--pc", color);
+  el.innerHTML = `<svg class="cross" aria-hidden="true"></svg><button class="pn" title="make this the main plane (or double-click the image)">${name}</button><output class="c bl"></output>`
+    + Object.entries(AXES[a].edge).map(([k, v]) => `<span class="o ${k}">${v}</span>`).join("");
+  stage.insertBefore(el, $("progress"));
+  const pick = (e) => {
+    const r = el.getBoundingClientRect();
+    moveCross(viewer.aux_probe(a, e.clientX - r.left, e.clientY - r.top), a);
+  };
+  let turn = 0;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    el.setPointerCapture(e.pointerId);
+    pick(e);
+  });
+  el.addEventListener("pointermove", (e) => { if (el.hasPointerCapture(e.pointerId)) pick(e); });
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    turn -= e.deltaY * (e.deltaMode ? 30 : 1);
+    const steps = Math.trunc(turn / 50);
+    if (steps) { turn -= steps * 50; setPlaneSlice(a, viewer.slice_of(a) + steps); }
+  }, { passive: false });
+  el.addEventListener("dblclick", () => setAxis(a));
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+  el.querySelector(".pn").addEventListener("click", () => setAxis(a));
+  return el;
+});
+function setPlaneSlice(a, k) {
+  if (a === state.axis) return setSlice(k, true);
+  viewer.set_slice_of(a, Math.round(k));
+  invalidate();
+}
+// Put the crosshair on a voxel: every plane but the one clicked in moves to it.
+function moveCross(p, from) {
+  if (!p?.length) return;
+  for (let a = 0; a < 3; a++) if (a !== from) setPlaneSlice(a, p[a]);
+}
+function placeCross() {
+  const at = state.n ? [0, 1, 2].map((a) => viewer.slice_of(a)) : null;
+  for (let a = 0; a < 3; a++) {
+    const main = a === state.axis, box = main ? v2 : auxEl[a];
+    const svg = main ? $("cross") : box.querySelector(".cross");
+    const q = state.quad && at ? (main ? viewer.slice_point(...at) : viewer.aux_point(a, ...at)) : [];
+    if (!q.length) { if (svg.childNodes.length) svg.replaceChildren(); continue; }
+    const [hx, vx] = PLANE_AXES[a], w = box.clientWidth, h = box.clientHeight, gap = 12;
+    const line = (x1, y1, x2, y2, of) => svgEl("line", { x1, y1, x2, y2, stroke: PLANES[of].color });
+    svg.replaceChildren(
+      line(q[0], 0, q[0], q[1] - gap, hx), line(q[0], q[1] + gap, q[0], h, hx),
+      line(0, q[1], q[0] - gap, q[1], vx), line(q[0] + gap, q[1], w, q[1], vx),
+    );
+    if (!main) box.querySelector("output").textContent = `${at[a] + 1} / ${state.dims[a]}`;
+  }
+}
+
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, scan: null, below: true, cap: true, help: true, labels: true, gap: true,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
   level: 40, width: 80,
   load: 0,
 };
@@ -317,6 +380,7 @@ function placeLabels() {
   for (let i = nMark; i < pool.xm.length; i++) pool.xm[i].hidden = true;
   placeGaps2d();
   placeDots();
+  placeCross();
 }
 
 // ---- closest approach of the MMA to the motor cortex ----
@@ -529,6 +593,10 @@ function layout() {
   viewer.set_layout(dpr, s.width, s.height,
     a.left - s.left, a.top - s.top, a.width, a.height,
     b.left - s.left, b.top - s.top, b.width, b.height);
+  viewer.set_aux(new Float32Array(auxEl.flatMap((el, ax) => {
+    const r = el.getBoundingClientRect();
+    return state.quad && ax !== state.axis ? [r.left - s.left, r.top - s.top, r.width, r.height] : [0, 0, 0, 0];
+  })));
   readout();
   invalidate();
 }
@@ -552,7 +620,7 @@ function readout() {
   const step = [1, 5, 10, 50, 100, 500].find((s) => s * per >= 7) ?? 500;
   $("track").style.setProperty("--tick", `${step * per}px`);
   v3.classList.toggle("pinned", !state.scrub);
-  $("pos").textContent = `${state.k + 1} / ${state.n}\n${"xyz"[state.axis]} ${((state.k + 0.5) * state.spacing[state.axis]).toFixed(1)} mm`;
+  $("pos").textContent = `${state.quad ? `${PLANES[state.axis].name}\n` : ""}${state.k + 1} / ${state.n}\n${"xyz"[state.axis]} ${((state.k + 0.5) * state.spacing[state.axis]).toFixed(1)} mm`;
   const zoom = viewer.slice_zoom();
   $("wl").textContent = `${zoom > 1.005 ? `× ${zoom.toFixed(1)}\n` : ""}L ${Math.round(state.level)}  W ${Math.round(state.width)}`;
 }
@@ -589,12 +657,16 @@ function setAxis(axis) {
   for (const [k, v] of Object.entries(edge)) v2.querySelector(`.o.${k}`).textContent = v;
   $("end-lo").textContent = sides[0][0].toUpperCase();
   $("end-hi").textContent = sides[1][0].toUpperCase();
+  for (let a = 0; a < 3; a++) stage.classList.toggle(`a${a}`, a === axis);
+  v2.style.setProperty("--pc", PLANES[axis].color);
+  if (state.quad) layout();
   toggle("below", below);
 }
 
 // Header on/off switches; each element id doubles as the state key.
 const switches = {
   scrub: () => {},
+  quad: (v) => { stage.classList.toggle("quad", v); layout(); },
   below: (v) => viewer.set_below(v),
   cap: (v) => viewer.set_cap(v),
   labels: (v) => { viewer.set_labels_visible(v); $("legend").hidden = !v; },
@@ -717,6 +789,11 @@ v2.addEventListener("pointerup", (e) => {
     const r = v2.getBoundingClientRect();
     placeDot(viewer.probe(e.clientX - r.left, e.clientY - r.top));
   }
+  // 2 x 2 layout: a plain click moves the crosshair, so the other planes show this spot
+  if (wl && state.quad && e.button === 0 && !e.shiftKey && Math.hypot(e.clientX - wl.x0, e.clientY - wl.y0) <= CLICK_PX) {
+    const r = v2.getBoundingClientRect();
+    moveCross(viewer.probe(e.clientX - r.left, e.clientY - r.top)?.slice(0, 3), state.axis);
+  }
   wl = null;
 });
 v2.addEventListener("pointercancel", () => { wl = null; });
@@ -763,6 +840,7 @@ addEventListener("keydown", (e) => {
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") cycleLabels();
+  else if (k === "q") toggle("quad", !state.quad);
   else if (k === "escape" || k === "backspace") clearDots();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
