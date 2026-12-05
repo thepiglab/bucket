@@ -447,6 +447,7 @@ function placeGaps2d() {
 // Dots are voxel positions. They sit on the slice that was shown when they were placed, so a
 // measurement can span slices: place one, move the slice, place the other.
 let dotPending = null;      // first dot of a measurement not closed yet
+let dotHover = null;        // where the second dot would land: under the cursor
 const dotPairs = [];        // closed measurements: [a, b]
 const dotMm = (a, b) => Math.hypot(...a.map((v, i) => (v - b[i]) * state.spacing[i]));
 const svgEl = (tag, attrs, text) => {
@@ -455,22 +456,30 @@ const svgEl = (tag, attrs, text) => {
   if (text) n.textContent = text;
   return n;
 };
+// While a measurement is open, the second dot follows the cursor with the distance so far.
+function hoverDot(p) {
+  const next = dotPending && p?.length ? Array.from(p).slice(0, 3) : null;
+  if (!next && !dotHover) return;
+  dotHover = next;
+  invalidate();
+}
 function placeDot(p) {
   if (!p?.length) return;
   p = Array.from(p).slice(0, 3);
+  dotHover = null;
   if (dotPending) {
     dotPairs.push([dotPending, p]);
     status(`${dotMm(dotPending, p).toFixed(1)} mm`, { hold: 4000 });
     dotPending = null;
   } else {
     dotPending = p;
-    status("first dot placed: right-click again for the distance (it can be on another slice)", { hold: 6000 });
+    status("first dot placed: move to see the distance, right-click to set it (esc cancels)", { hold: 6000 });
   }
   invalidate();
 }
 function clearDots() {
   if (!dotPending && !dotPairs.length) return false;
-  dotPending = null;
+  dotPending = dotHover = null;
   dotPairs.length = 0;
   invalidate();
   return true;
@@ -479,10 +488,11 @@ function clearDots() {
 function drawDots(svg, at) {
   const nodes = [];
   const dot = (q) => svgEl("circle", { cx: q[0], cy: q[1], r: 4, ...(q[2] ? {} : { class: "far" }) });
-  for (const [a, b] of dotPairs) {
+  const live = dotPending && dotHover ? [[dotPending, dotHover, true]] : [];
+  for (const [a, b, open] of [...dotPairs, ...live]) {
     const qa = at(a), qb = at(b);
     if (!qa?.length || !qb?.length) continue;
-    const g = svgEl("g", qa[2] || qb[2] ? {} : { class: "far" });
+    const g = svgEl("g", open ? { class: "open" } : qa[2] || qb[2] ? {} : { class: "far" });
     g.append(
       svgEl("line", { x1: qa[0], y1: qa[1], x2: qb[0], y2: qb[1] }),
       dot(qa), dot(qb),
@@ -490,7 +500,7 @@ function drawDots(svg, at) {
     );
     nodes.push(g);
   }
-  const q = dotPending && at(dotPending);
+  const q = dotPending && !dotHover && at(dotPending);
   if (q?.length) nodes.push(dot(q));
   if (nodes.length || svg.childNodes.length) svg.replaceChildren(...nodes);
 }
@@ -627,6 +637,9 @@ v3.addEventListener("pointermove", (e) => {
   } else if (state.scrub && e.pointerType === "mouse") {
     const r = v3.getBoundingClientRect();
     setSlice(viewer.pick_slice(e.clientX - r.left, e.clientY - r.top));
+  } else if (dotPending) {
+    const r = v3.getBoundingClientRect();
+    hoverDot(viewer.pick_cut(e.clientX - r.left, e.clientY - r.top));
   }
 });
 const endDrag = (e) => {
@@ -696,6 +709,7 @@ v2.addEventListener("pointermove", (e) => {
   const p = viewer.probe(e.clientX - r.left, e.clientY - r.top);
   const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
   $("hu").textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
+  hoverDot(p);
 });
 v2.addEventListener("pointerup", (e) => {
   // right-click (no drag): a measuring dot on the voxel under the cursor
@@ -706,7 +720,8 @@ v2.addEventListener("pointerup", (e) => {
   wl = null;
 });
 v2.addEventListener("pointercancel", () => { wl = null; });
-v2.addEventListener("pointerleave", () => { $("hu").textContent = ""; });
+v2.addEventListener("pointerleave", () => { $("hu").textContent = ""; hoverDot(null); });
+v3.addEventListener("pointerleave", () => hoverDot(null));
 v2.addEventListener("wheel", (e) => {
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {

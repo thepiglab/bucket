@@ -265,3 +265,5 @@ header > * { flex: none; }
 .dots text { fill: #ffdb38; font-size: 12px; font-family: inherit; paint-order: stroke; stroke: rgba(11, 11, 12, 0.9); stroke-width: 3px; }
 .dots .far { opacity: 0.4; }
 .dots .far circle { fill: none; stroke: #ffdb38; }
+.dots .open line { stroke-dasharray: 4 3; }
+.dots .open circle:last-of-type { fill: none; stroke: #ffdb38; stroke-width: 1.5; }
