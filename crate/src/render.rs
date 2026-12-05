@@ -79,6 +79,7 @@ impl Prog {
 pub struct Pane {
     pub rect: [i32; 4],
     pub scale: [f32; 2],
+    pub centre: [f32; 2],
     pub origin: V3,
     pub u: V3,
     pub v: V3,
@@ -120,6 +121,8 @@ pub struct Frame<'a> {
     pub measure: &'a [f32],
     /// Extra slice panes (2x2 layout), drawn unzoomed and centred.
     pub aux: Vec<Pane>,
+    /// Colour behind everything: the page tone, or black in the 2x2 layout.
+    pub bg: [f32; 3],
 }
 
 pub struct Renderer {
@@ -418,7 +421,7 @@ impl Renderer {
         gl.disable(GL::SCISSOR_TEST);
         gl.disable(GL::BLEND);
         gl.viewport(0, 0, f.canvas[0], f.canvas[1]);
-        gl.clear_color(BG[0], BG[1], BG[2], 1.0);
+        gl.clear_color(f.bg[0], f.bg[1], f.bg[2], 1.0);
         gl.clear(GL::COLOR_BUFFER_BIT);
         if !ready {
             return;
@@ -488,7 +491,7 @@ impl Renderer {
             p.v3(&gl, "uU", f.slice_u);
             p.v3(&gl, "uV", f.slice_v);
             p.v2(&gl, "uWin", f.win_lo, 1.0 / f.win_width);
-            p.v3(&gl, "uBg", BG);
+            p.v3(&gl, "uBg", f.bg);
             gl.bind_vertex_array(Some(&self.empty_vao));
             gl.draw_arrays(GL::TRIANGLES, 0, 3);
             for pane in &f.aux {
@@ -496,7 +499,7 @@ impl Renderer {
                 gl.viewport(x, y, w, h);
                 gl.scissor(x, y, w, h);
                 p.v2(&gl, "uScale", pane.scale[0], pane.scale[1]);
-                p.v2(&gl, "uCentre", 0.5, 0.5);
+                p.v2(&gl, "uCentre", pane.centre[0], pane.centre[1]);
                 p.v3(&gl, "uOrigin", pane.origin);
                 p.v3(&gl, "uU", pane.u);
                 p.v3(&gl, "uV", pane.v);

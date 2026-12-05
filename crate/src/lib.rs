@@ -14,6 +14,10 @@ use web_sys::HtmlCanvasElement;
 
 /// Fraction of the slice viewport the image may fill.
 const SLICE_FIT: f32 = 0.94;
+/// 2x2 layout: share of a pane the subject may fill.
+const QUAD_FIT: f32 = 0.9;
+/// 2x2 layout: camera distance of the 3D view relative to the one-slice layout.
+const QUAD_ZOOM: f32 = 0.8;
 /// Per-call time budget for incremental loading, ms.
 const BUDGET_MS: f64 = 12.0;
 
@@ -223,8 +227,14 @@ impl Viewer {
     /// Rects (x, y, w, h in CSS px, like `set_layout`) of the extra slice panes for the
     /// x, y and z planes: 12 numbers, a zero-size rect for a plane that has no pane.
     pub fn set_aux(&mut self, rects: Vec<f32>) {
+        let was = self.quad();
         for a in 0..3 {
             self.aux[a] = [0, 1, 2, 3].map(|i| rects.get(4 * a + i).copied().unwrap_or(0.0));
+        }
+        if was != self.quad() {
+            self.reset_slice_view();
+        } else {
+            self.clamp_slice_view();
         }
     }
 
@@ -250,15 +260,16 @@ impl Viewer {
         let a = axis.min(2);
         let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
         let [_, _, w, h] = self.aux[a];
-        let s = Self::fit_scale(vol, a, w, h, 1.0);
+        let s = self.pane_scale(vol, a, 1.0);
+        let c = self.pane_home(vol, a).1;
         let (hx, vx) = plane(a);
         let p = [x, y, z];
         let u = (p[hx] + 0.5) / vol.dims[hx] as f32;
         let v = (p[vx] + 0.5) / vol.dims[vx] as f32;
-        vec![w * ((0.5 - u) / s[0] + 0.5), h * (0.5 - (v - 0.5) / s[1])]
+        vec![w * ((1.0 - u - c[0]) / s[0] + 0.5), h * (0.5 - (v - c[1]) / s[1])]
     }
 
-    /// Voxel under the cursor in an extra slice pane: [x, y, z], or empty if outside.
+    /// Voxel under the cursor in an extra slice pane: [x, y, z, HU, label id], or empty if outside.
     pub fn aux_probe(&self, axis: usize, x: f32, y: f32) -> Vec<f32> {
         let a = axis.min(2);
         let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
@@ -266,18 +277,20 @@ impl Viewer {
         if w < 1.0 || h < 1.0 {
             return vec![];
         }
-        let s = Self::fit_scale(vol, a, w, h, 1.0);
-        let u = 1.0 - ((x / w - 0.5) * s[0] + 0.5);
-        let v = (0.5 - y / h) * s[1] + 0.5;
+        let s = self.pane_scale(vol, a, 1.0);
+        let c = self.pane_home(vol, a).1;
+        let u = 1.0 - ((x / w - 0.5) * s[0] + c[0]);
+        let v = (0.5 - y / h) * s[1] + c[1];
         if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
             return vec![];
         }
         let (hx, vx) = plane(a);
-        let mut i = [0.0f32; 3];
-        i[a] = self.slice_of(a) as f32;
-        i[hx] = (u * vol.dims[hx] as f32).floor();
-        i[vx] = (v * vol.dims[vx] as f32).floor();
-        i.to_vec()
+        let mut i = [0usize; 3];
+        i[a] = self.slice_of(a) as usize;
+        i[hx] = (u * vol.dims[hx] as f32) as usize;
+        i[vx] = (v * vol.dims[vx] as f32) as usize;
+        let id = self.label_ids.get((i[2] * vol.dims[1] + i[1]) * vol.dims[0] + i[0]).copied().unwrap_or(0);
+        vec![i[0] as f32, i[1] as f32, i[2] as f32, vol.at(i[0], i[1], i[2]) as f32, id as f32]
     }
 
     /// Slice along x (0, sagittal), y (1, coronal) or z (2, axial). Keeps the side of the
@@ -829,7 +842,7 @@ impl Viewer {
 
     pub fn reset_slice_view(&mut self) {
         self.zoom2 = 1.0;
-        self.centre2 = [0.5; 2];
+        self.centre2 = self.vol.as_ref().map_or([0.5; 2], |v| self.pane_home(v, self.axis).1);
     }
 
     pub fn slice_zoom(&self) -> f32 {
@@ -861,7 +874,9 @@ impl Viewer {
         self.cam.target = centre;
         self.cam.yaw = 2.0;
         self.cam.pitch = 0.45;
-        self.cam.dist = r / half_fov.sin() * 0.95;
+        // the 3D pane of the 2x2 layout is half as tall: sit closer there (the page applies the
+        // same factor when the layout is switched)
+        self.cam.dist = r / half_fov.sin() * 0.95 * if self.quad() { QUAD_ZOOM } else { 1.0 };
     }
 
     // ---- picking -------------------------------------------------------
@@ -1001,6 +1016,7 @@ impl Viewer {
             label_in: &[],
             measure: &[],
             aux: Vec::new(),
+            bg: if self.quad() { [0.0; 3] } else { render::BG },
             basis: b,
         };
         let (mut back, mut front, mut cut) = (vec![], vec![], vec![]);
@@ -1037,7 +1053,14 @@ impl Viewer {
                     continue;
                 }
                 let (hx, vx) = plane(a);
-                let mut pane = render::Pane { rect: rect(self.aux[a]), scale: Self::fit_scale(vol, a, w, h, 1.0), origin: [0.0; 3], u: [0.0; 3], v: [0.0; 3] };
+                let mut pane = render::Pane {
+                    rect: rect(self.aux[a]),
+                    scale: self.pane_scale(vol, a, 1.0),
+                    centre: self.pane_home(vol, a).1,
+                    origin: [0.0; 3],
+                    u: [0.0; 3],
+                    v: [0.0; 3],
+                };
                 pane.origin[a] = (self.cur[a] as f32 + 0.5) / vol.dims[a] as f32;
                 pane.origin[hx] = 1.0;
                 pane.u[hx] = -1.0;
@@ -1160,16 +1183,54 @@ impl Viewer {
 
     /// Maps slice-viewport UV (centred) to image UV, preserving physical aspect.
     fn slice_scale(&self, vol: &Volume) -> [f32; 2] {
-        let [_, _, w, h] = self.r2;
-        Self::fit_scale(vol, self.axis, w, h, self.zoom2)
+        self.pane_scale(vol, self.axis, self.zoom2)
     }
 
-    /// The same for any plane in a pane of w x h px.
-    fn fit_scale(vol: &Volume, axis: usize, w: f32, h: f32, zoom: f32) -> [f32; 2] {
+    /// 2x2 layout on: some plane has an extra pane.
+    fn quad(&self) -> bool {
+        self.aux.iter().any(|r| r[2] >= 1.0 && r[3] >= 1.0)
+    }
+
+    fn pane_rect(&self, axis: usize) -> [f32; 4] {
+        if axis == self.axis { self.r2 } else { self.aux[axis] }
+    }
+
+    /// How a plane sits in its pane unzoomed: px per mm, and the image point (0-1, screen
+    /// oriented) at the pane centre. One slice view shows the whole field of view. In the
+    /// 2x2 layout all three planes share one scale, the largest at which the subject (not
+    /// the air around it) fits every pane, and are centred on the subject.
+    fn pane_home(&self, vol: &Volume, axis: usize) -> (f32, [f32; 2]) {
         let size = vol.size();
         let (hx, vx) = plane(axis);
-        let px_per_mm = (w / size[hx]).min(h / size[vx]) * SLICE_FIT * zoom;
-        [w / (size[hx] * px_per_mm), h / (size[vx] * px_per_mm)]
+        let [_, _, w, h] = self.pane_rect(axis);
+        let whole = ((w / size[hx]).min(h / size[vx]) * SLICE_FIT, [0.5; 2]);
+        if !self.quad() {
+            return whole;
+        }
+        let [lo, hi] = vol.content;
+        let ext = [0, 1, 2].map(|i| ((hi[i] - lo[i]) * vol.spacing[i]).max(1.0));
+        let mut ppm = f32::MAX;
+        for p in 0..3 {
+            let [_, _, pw, ph] = self.pane_rect(p);
+            if pw >= 1.0 && ph >= 1.0 {
+                let (a, b) = plane(p);
+                ppm = ppm.min((pw / ext[a]).min(ph / ext[b]));
+            }
+        }
+        if ppm == f32::MAX {
+            return whole;
+        }
+        let mid = |i: usize| 0.5 * (lo[i] + hi[i]) / vol.dims[i] as f32;
+        (ppm * QUAD_FIT, [1.0 - mid(hx), mid(vx)])
+    }
+
+    /// Maps a pane's UV (centred) to image UV, preserving physical aspect.
+    fn pane_scale(&self, vol: &Volume, axis: usize, zoom: f32) -> [f32; 2] {
+        let size = vol.size();
+        let (hx, vx) = plane(axis);
+        let [_, _, w, h] = self.pane_rect(axis);
+        let ppm = (self.pane_home(vol, axis).0 * zoom).max(1e-6);
+        [w / (size[hx] * ppm), h / (size[vx] * ppm)]
     }
 
     /// Keep the magnified slice in view: the middle of the viewport never leaves
@@ -1177,7 +1238,7 @@ impl Viewer {
     /// image edges, which would pull the point under the cursor away mid-zoom.
     fn clamp_slice_view(&mut self) {
         if self.zoom2 <= 1.0 {
-            self.centre2 = [0.5; 2];
+            self.centre2 = self.vol.as_ref().map_or([0.5; 2], |v| self.pane_home(v, self.axis).1);
             return;
         }
         for c in &mut self.centre2 {

@@ -51,11 +51,15 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 
 ## Layouts
 
-`single` shows the 3D view and one slice. `2×2` (key `Q`) is the layout of a clinical workstation:
-axial top left, 3D top right, sagittal bottom left, coronal bottom right. The three planes share one
-crosshair. Each plane has a colour (axial red, coronal green, sagittal blue), and a line of that colour
-in another pane shows where that plane cuts it. One plane is the main one, outlined in its colour: it
-is the slice that cuts the 3D view.
+`single` (the default) shows the 3D view and one slice. `2×2` (key `Q`) is the layout of a clinical
+workstation: 3D top left, axial top right, sagittal bottom left, coronal bottom right, all on black.
+The three planes are drawn at one scale, fitted to the head rather than to the scanned box, so a
+structure has the same size in each. Axial sits above coronal and sagittal beside coronal, which
+makes the crosshair lines run straight through from one pane to the next.
+
+The planes share one crosshair. Each plane has a colour (axial red, coronal green, sagittal blue),
+and a line of that colour in another pane shows where that plane cuts it. One plane is the main one,
+outlined in its colour: it cuts the 3D view, and it is the one that zooms and shows the artery marks.
 
 ## Controls
 
@@ -79,9 +83,11 @@ is the slice that cuts the 3D view.
 | slice view, cut face in 3D | right-click | place a yellow dot; a dashed line then follows the cursor with the distance so far, and a second right-click sets it. Dots can be on different slices |
 | | `esc` / `backspace` | clear the dots |
 | anywhere | `Q` / `layout` | 2 × 2 layout: axial, sagittal and coronal next to the 3D view |
-| 2 × 2 layout | click or drag in a plane | move the crosshair: the other two planes jump to that spot |
+| 2 × 2 layout | drag (or click) in a plane | move the crosshair: the other two planes go to that spot |
+| | alt-drag or right-drag | window / level |
 | | wheel over a plane | step that plane |
-| | click a plane's name / double-click it | make it the main plane (it cuts the 3D view and takes window drag, hover and measuring) |
+| | right-click, hover | measuring dots and the HU readout work in every plane |
+| | click a plane's name / double-click it | make it the main plane |
 | anywhere | `H` | help overlay |
 | | `M` | cycle labels: MMA only / M1 network only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |

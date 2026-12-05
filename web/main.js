@@ -36,31 +36,89 @@ const auxEl = PLANES.map(({ name, color }, a) => {
   el.className = "aux";
   el.dataset.ax = a;
   el.style.setProperty("--pc", color);
-  el.innerHTML = `<svg class="cross" aria-hidden="true"></svg><button class="pn" title="make this the main plane (or double-click the image)">${name}</button><output class="c bl"></output>`
+  el.innerHTML = `<svg class="cross" aria-hidden="true"></svg><svg class="dots" aria-hidden="true"></svg>`
+    + `<div class="c tl"><button class="pn" title="make this the main plane (or double-click the image)">${name}</button><output class="at"></output></div>`
+    + `<output class="c br hu"></output>`
     + Object.entries(AXES[a].edge).map(([k, v]) => `<span class="o ${k}">${v}</span>`).join("");
   stage.insertBefore(el, $("progress"));
-  const pick = (e) => {
-    const r = el.getBoundingClientRect();
-    moveCross(viewer.aux_probe(a, e.clientX - r.left, e.clientY - r.top), a);
-  };
-  let turn = 0;
-  el.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || e.target.closest("button")) return;
-    el.setPointerCapture(e.pointerId);
-    pick(e);
-  });
-  el.addEventListener("pointermove", (e) => { if (el.hasPointerCapture(e.pointerId)) pick(e); });
-  el.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    turn -= e.deltaY * (e.deltaMode ? 30 : 1);
-    const steps = Math.trunc(turn / 50);
-    if (steps) { turn -= steps * 50; setPlaneSlice(a, viewer.slice_of(a) + steps); }
-  }, { passive: false });
-  el.addEventListener("dblclick", () => setAxis(a));
-  el.addEventListener("contextmenu", (e) => e.preventDefault());
   el.querySelector(".pn").addEventListener("click", () => setAxis(a));
   return el;
 });
+
+// One set of pointer rules for every slice pane; `ax()` is the plane it shows. The main
+// pane (#v2) can also zoom and pan.
+//   one slice view:  drag = window / level, shift- or right-drag = pan
+//   2 x 2 layout:    drag = crosshair, alt- or right-drag = window / level, shift-drag = pan
+//   both:            wheel = step, right-click = measuring dot, hover = HU
+function bindPane(el, ax, main) {
+  const probe = (e) => {
+    const r = el.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    return main ? viewer.probe(x, y) : viewer.aux_probe(ax(), x, y);
+  };
+  const hu = el.querySelector(".hu");
+  let drag = null, turn = 0;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    const other = e.button !== 0 || e.ctrlKey; // ctrl-click is the Mac right-click
+    const mode = state.quad ? (e.shiftKey ? "pan" : other || e.altKey ? "wl" : "cross") : other || e.shiftKey ? "pan" : "wl";
+    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mode, other, moved: !other };
+    if (mode === "cross") moveCross(probe(e), ax());
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (drag && !e.buttons) drag = null; // button already released: let go
+    if (drag) {
+      // a right press only becomes a drag once it has travelled: a right-click places a dot
+      drag.moved ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved) return;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.mode === "cross") moveCross(probe(e), ax());
+      else if (drag.mode === "wl") {
+        const gain = Math.max(1, state.width / 150);
+        setWindow(state.level + dy * gain * 0.5, state.width + dx * gain);
+      } else if (main) {
+        viewer.pan_slice(dx, dy);
+        invalidate();
+      }
+      return;
+    }
+    const p = probe(e);
+    const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
+    hu.textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
+    hoverDot(p);
+  });
+  el.addEventListener("pointerup", (e) => {
+    // right-click (no drag): a measuring dot on the voxel under the cursor
+    if (drag?.other && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX) placeDot(probe(e));
+    drag = null;
+  });
+  el.addEventListener("pointercancel", () => { drag = null; });
+  el.addEventListener("pointerleave", () => { hu.textContent = ""; hoverDot(null); });
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+  el.addEventListener("dblclick", (e) => {
+    if (e.target.closest("button")) return;
+    if (!main) return setAxis(ax());
+    viewer.reset_slice_view();
+    readout();
+    invalidate();
+  });
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      if (!main) return;
+      const r = el.getBoundingClientRect();
+      zoomSlice(Math.exp(-e.deltaY * (e.deltaMode ? 30 : 1) * 0.01), e.clientX - r.left, e.clientY - r.top);
+      return;
+    }
+    turn -= e.deltaY * (e.deltaMode ? 30 : 1);
+    const steps = Math.trunc(turn / 50);
+    if (steps) { turn -= steps * 50; setPlaneSlice(ax(), viewer.slice_of(ax()) + steps); }
+  }, { passive: false });
+}
+auxEl.forEach((el, a) => bindPane(el, () => a, false));
+bindPane(v2, () => state.axis, true);
+
 function setPlaneSlice(a, k) {
   if (a === state.axis) return setSlice(k, true);
   viewer.set_slice_of(a, Math.round(k));
@@ -68,7 +126,7 @@ function setPlaneSlice(a, k) {
 }
 // Put the crosshair on a voxel: every plane but the one clicked in moves to it.
 function moveCross(p, from) {
-  if (!p?.length) return;
+  if (!p?.length || !state.n) return;
   for (let a = 0; a < 3; a++) if (a !== from) setPlaneSlice(a, p[a]);
 }
 function placeCross() {
@@ -84,7 +142,7 @@ function placeCross() {
       line(q[0], 0, q[0], q[1] - gap, hx), line(q[0], q[1] + gap, q[0], h, hx),
       line(0, q[1], q[0] - gap, q[1], vx), line(q[0] + gap, q[1], w, q[1], vx),
     );
-    if (!main) box.querySelector("output").textContent = `${at[a] + 1} / ${state.dims[a]}`;
+    if (!main) box.querySelector(".at").textContent = `${at[a] + 1} / ${state.dims[a]}\n${"xyz"[a]} ${((at[a] + 0.5) * state.spacing[a]).toFixed(1)} mm`;
   }
 }
 
@@ -462,7 +520,7 @@ function goGap(mode, side) {
   state.gap = state.vis.mma = state.vis[mode] = true;
   if (!state.labels) toggle("labels", true);
   else applyShow();
-  setSlice(gapMid(s)[state.axis], true);
+  moveCross(gapMid(s), -1); // every plane, so the crosshair lands on the spot
   invalidate();
   status(gapText(mode, GAP_MODES.find(([m]) => m === mode)[1], side, s), { hold: 12000 });
 }
@@ -576,6 +634,10 @@ function placeDots() {
     const q = viewer.slice_point(...p);
     return q.length ? [q[0], q[1], Math.abs(p[state.axis] - state.k) <= 0.5] : q;
   });
+  auxEl.forEach((el, a) => drawDots(el.querySelector(".dots"), (p) => {
+    const q = state.quad && a !== state.axis ? viewer.aux_point(a, ...p) : [];
+    return q.length ? [q[0], q[1], Math.abs(p[a] - viewer.slice_of(a)) <= 0.5] : q;
+  }));
 }
 
 function invalidate() {
@@ -666,7 +728,12 @@ function setAxis(axis) {
 // Header on/off switches; each element id doubles as the state key.
 const switches = {
   scrub: () => {},
-  quad: (v) => { stage.classList.toggle("quad", v); layout(); },
+  quad: (v) => {
+    if (stage.classList.contains("quad") === v) return;
+    stage.classList.toggle("quad", v);
+    viewer.zoom((v ? 1 : -1) * Math.log(0.8) / 0.0015); // the 3D pane is half as tall: sit closer (QUAD_ZOOM in the core)
+    layout();
+  },
   below: (v) => viewer.set_below(v),
   cap: (v) => viewer.set_cap(v),
   labels: (v) => { viewer.set_labels_visible(v); $("legend").hidden = !v; },
@@ -756,60 +823,7 @@ function zoomSlice(factor, x, y) {
   invalidate();
 }
 
-let wl = null, wheel = 0;
-v2.addEventListener("pointerdown", (e) => {
-  v2.setPointerCapture(e.pointerId);
-  wl = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button !== 0 || e.shiftKey };
-});
-v2.addEventListener("contextmenu", (e) => e.preventDefault());
-v2.addEventListener("dblclick", () => { viewer.reset_slice_view(); readout(); invalidate(); });
-v2.addEventListener("pointermove", (e) => {
-  if (wl && !e.buttons) wl = null; // button already released: let go
-  if (wl) {
-    const dx = e.clientX - wl.x, dy = e.clientY - wl.y;
-    wl.x = e.clientX; wl.y = e.clientY;
-    if (wl.pan) {
-      viewer.pan_slice(dx, dy);
-      invalidate();
-    } else {
-      const gain = Math.max(1, state.width / 150);
-      setWindow(state.level + dy * gain * 0.5, state.width + dx * gain);
-    }
-    return;
-  }
-  const r = v2.getBoundingClientRect();
-  const p = viewer.probe(e.clientX - r.left, e.clientY - r.top);
-  const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
-  $("hu").textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
-  hoverDot(p);
-});
-v2.addEventListener("pointerup", (e) => {
-  // right-click (no drag): a measuring dot on the voxel under the cursor
-  if (wl && e.button === 2 && Math.hypot(e.clientX - wl.x0, e.clientY - wl.y0) <= CLICK_PX) {
-    const r = v2.getBoundingClientRect();
-    placeDot(viewer.probe(e.clientX - r.left, e.clientY - r.top));
-  }
-  // 2 x 2 layout: a plain click moves the crosshair, so the other planes show this spot
-  if (wl && state.quad && e.button === 0 && !e.shiftKey && Math.hypot(e.clientX - wl.x0, e.clientY - wl.y0) <= CLICK_PX) {
-    const r = v2.getBoundingClientRect();
-    moveCross(viewer.probe(e.clientX - r.left, e.clientY - r.top)?.slice(0, 3), state.axis);
-  }
-  wl = null;
-});
-v2.addEventListener("pointercancel", () => { wl = null; });
-v2.addEventListener("pointerleave", () => { $("hu").textContent = ""; hoverDot(null); });
 v3.addEventListener("pointerleave", () => hoverDot(null));
-v2.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  if (e.ctrlKey || e.metaKey) {
-    const r = v2.getBoundingClientRect();
-    zoomSlice(Math.exp(-e.deltaY * (e.deltaMode ? 30 : 1) * 0.01), e.clientX - r.left, e.clientY - r.top);
-    return;
-  }
-  wheel -= e.deltaY * (e.deltaMode ? 30 : 1);
-  const steps = Math.trunc(wheel / 50);
-  if (steps) { wheel -= steps * 50; setSlice(state.k + steps, true); }
-}, { passive: false });
 
 // ---- toolbar and keys ----
 
