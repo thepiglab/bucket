@@ -316,6 +316,7 @@ function placeLabels() {
   for (let i = nTag; i < pool.tag.length; i++) pool.tag[i].hidden = true;
   for (let i = nMark; i < pool.xm.length; i++) pool.xm[i].hidden = true;
   placeGaps2d();
+  placeDots();
 }
 
 // ---- closest approach of the MMA to the motor cortex ----
@@ -440,6 +441,67 @@ function placeGaps2d() {
     nodes.push(g);
   }
   if (nodes.length || svg.childNodes.length) svg.replaceChildren(...nodes);
+}
+
+// ---- measuring by hand: right-click places a dot, the second one closes a measurement ----
+// Dots are voxel positions. They sit on the slice that was shown when they were placed, so a
+// measurement can span slices: place one, move the slice, place the other.
+let dotPending = null;      // first dot of a measurement not closed yet
+const dotPairs = [];        // closed measurements: [a, b]
+const dotMm = (a, b) => Math.hypot(...a.map((v, i) => (v - b[i]) * state.spacing[i]));
+const svgEl = (tag, attrs, text) => {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text) n.textContent = text;
+  return n;
+};
+function placeDot(p) {
+  if (!p?.length) return;
+  p = Array.from(p).slice(0, 3);
+  if (dotPending) {
+    dotPairs.push([dotPending, p]);
+    status(`${dotMm(dotPending, p).toFixed(1)} mm`, { hold: 4000 });
+    dotPending = null;
+  } else {
+    dotPending = p;
+    status("first dot placed: right-click again for the distance (it can be on another slice)", { hold: 6000 });
+  }
+  invalidate();
+}
+function clearDots() {
+  if (!dotPending && !dotPairs.length) return false;
+  dotPending = null;
+  dotPairs.length = 0;
+  invalidate();
+  return true;
+}
+// Draw the dots in one view: `at(p)` gives [x, y, near] in that view's px, or nothing.
+function drawDots(svg, at) {
+  const nodes = [];
+  const dot = (q) => svgEl("circle", { cx: q[0], cy: q[1], r: 4, ...(q[2] ? {} : { class: "far" }) });
+  for (const [a, b] of dotPairs) {
+    const qa = at(a), qb = at(b);
+    if (!qa?.length || !qb?.length) continue;
+    const g = svgEl("g", qa[2] || qb[2] ? {} : { class: "far" });
+    g.append(
+      svgEl("line", { x1: qa[0], y1: qa[1], x2: qb[0], y2: qb[1] }),
+      dot(qa), dot(qb),
+      svgEl("text", { x: 0.5 * (qa[0] + qb[0]) + 9, y: 0.5 * (qa[1] + qb[1]) - 7 }, `${dotMm(a, b).toFixed(1)} mm`),
+    );
+    nodes.push(g);
+  }
+  const q = dotPending && at(dotPending);
+  if (q?.length) nodes.push(dot(q));
+  if (nodes.length || svg.childNodes.length) svg.replaceChildren(...nodes);
+}
+function placeDots() {
+  if (!state.n) return;
+  drawDots($("dots3d"), (p) => viewer.project(...p));
+  // on the slice a dot is solid within half a slice of the one shown, hollow elsewhere
+  drawDots($("dots2d"), (p) => {
+    const q = viewer.slice_point(...p);
+    return q.length ? [q[0], q[1], Math.abs(p[state.axis] - state.k) <= 0.5] : q;
+  });
 }
 
 function invalidate() {
@@ -569,6 +631,13 @@ v3.addEventListener("pointermove", (e) => {
 });
 const endDrag = (e) => {
   if (drag && !drag.moved && e.type === "pointerup" && e.button === 0 && state.scrub) toggle("scrub", false);
+  if (drag && !drag.moved && e.type === "pointerup" && e.button === 2) {
+    // right-click: a measuring dot where the cursor meets the cut plane
+    const r = v3.getBoundingClientRect();
+    const p = viewer.pick_cut(e.clientX - r.left, e.clientY - r.top);
+    if (p.length) placeDot(p);
+    else status("right-click on the cut face (or in the slice view) to place a dot", { hold: 4000 });
+  }
   drag = null;
   v3.classList.remove("drag");
 };
@@ -605,7 +674,7 @@ function zoomSlice(factor, x, y) {
 let wl = null, wheel = 0;
 v2.addEventListener("pointerdown", (e) => {
   v2.setPointerCapture(e.pointerId);
-  wl = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey };
+  wl = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button !== 0 || e.shiftKey };
 });
 v2.addEventListener("contextmenu", (e) => e.preventDefault());
 v2.addEventListener("dblclick", () => { viewer.reset_slice_view(); readout(); invalidate(); });
@@ -628,7 +697,14 @@ v2.addEventListener("pointermove", (e) => {
   const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
   $("hu").textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
 });
-v2.addEventListener("pointerup", () => { wl = null; });
+v2.addEventListener("pointerup", (e) => {
+  // right-click (no drag): a measuring dot on the voxel under the cursor
+  if (wl && e.button === 2 && Math.hypot(e.clientX - wl.x0, e.clientY - wl.y0) <= CLICK_PX) {
+    const r = v2.getBoundingClientRect();
+    placeDot(viewer.probe(e.clientX - r.left, e.clientY - r.top));
+  }
+  wl = null;
+});
 v2.addEventListener("pointercancel", () => { wl = null; });
 v2.addEventListener("pointerleave", () => { $("hu").textContent = ""; });
 v2.addEventListener("wheel", (e) => {
@@ -672,6 +748,7 @@ addEventListener("keydown", (e) => {
   else if (k === "f") toggle("below", !state.below);
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") cycleLabels();
+  else if (k === "escape" || k === "backspace") clearDots();
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -720,6 +797,7 @@ async function fetchBytes(url, onProgress) {
 
 async function load(getBytes, scan = {}) {
   const token = ++state.load;
+  clearDots();
   const live = () => token === state.load;
   $("msg").textContent = "";
   progress(0.01);

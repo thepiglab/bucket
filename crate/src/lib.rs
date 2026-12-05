@@ -826,6 +826,38 @@ impl Viewer {
         k.clamp(0.0, n - 1.0) as i32
     }
 
+    /// Point of the cut plane under the cursor in the 3D viewport, as voxel indices [x, y, z]
+    /// (fractional within the plane), or empty when the cursor ray misses the volume there.
+    pub fn pick_cut(&self, x: f32, y: f32) -> Vec<f32> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };
+        let a = self.axis;
+        let [_, _, w, h] = self.r3;
+        if w < 1.0 || h < 1.0 {
+            return vec![];
+        }
+        let b = self.cam.basis();
+        let t = self.cam.tan_half;
+        let rd = normalize(add(
+            b.fwd,
+            add(scale(b.right, (2.0 * x / w - 1.0) * t * w / h), scale(b.up, (1.0 - 2.0 * y / h) * t)),
+        ));
+        let size = vol.size();
+        let plane = (self.slice as f32 + 0.5) * vol.spacing[a] - 0.5 * size[a];
+        let along = (plane - b.eye[a]) / rd[a];
+        if !along.is_finite() || along <= 0.0 {
+            return vec![];
+        }
+        let mut v = [0.0f32; 3];
+        for i in 0..3 {
+            v[i] = (b.eye[i] + along * rd[i] + 0.5 * size[i]) / vol.spacing[i] - 0.5;
+            if i != a && !(-0.5..vol.dims[i] as f32 - 0.5).contains(&v[i]) {
+                return vec![];
+            }
+        }
+        v[a] = self.slice as f32;
+        v.to_vec()
+    }
+
     /// Voxel under the cursor in the slice viewport: [x, y, z, HU, label id], or empty if outside.
     pub fn probe(&self, x: f32, y: f32) -> Vec<f32> {
         let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return vec![] };

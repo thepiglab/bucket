@@ -34,6 +34,7 @@
 <main id="stage">
   <canvas id="gl"></canvas>
   <section id="v3">
+    <svg id="dots3d" class="dots" aria-hidden="true"></svg>
     <div id="cube" title="click a face to snap the view · drag to orbit">
       <svg viewBox="0 0 120 120"><line class="x"/><line class="y"/><line class="z"/></svg>
       <span class="ax x">R</span><span class="ax y">A</span><span class="ax z">S</span>
@@ -76,6 +77,7 @@
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
       <dt>cube</dt><dd>click a face to snap the view</dd>
+      <dt>right-click</dt><dd>measure: two dots give mm (esc clears)</dd>
       <dt>drop file</dt><dd>open .nii / .nii.gz</dd>
     </dl>
   </section>
@@ -87,6 +89,7 @@
   </div>
   <section id="v2">
     <svg id="meas2d" aria-hidden="true"></svg>
+    <svg id="dots2d" class="dots" aria-hidden="true"></svg>
     <span class="o t">A</span><span class="o b">P</span><span class="o l">R</span><span class="o r">L</span>
     <dl class="help">
       <dt>wheel</dt><dd>step slice</dd>
@@ -95,6 +98,7 @@
       <dt>double-click</dt><dd>reset zoom</dd>
       <dt>drag</dt><dd>window / level</dd>
       <dt>hover</dt><dd>read HU</dd>
+      <dt>right-click</dt><dd>measure: two dots give mm</dd>
     </dl>
     <output class="c tl" id="pos"></output>
     <output class="c bl" id="wl"></output>

@@ -68,6 +68,8 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 | | ctrl-wheel / pinch | zoom |
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |
+| slice view, cut face in 3D | right-click | place a yellow dot; the second one draws the line and its length in mm. Dots can be on different slices |
+| | `esc` / `backspace` | clear the dots |
 | anywhere | `H` | help overlay |
 | | `M` | cycle labels: MMA only / M1 network only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |

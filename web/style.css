@@ -257,3 +257,11 @@ header > * { flex: none; }
 #meas2d circle { fill: none; stroke: #ffdb38; stroke-width: 1; opacity: 0.7; }
 #meas2d g.sel circle { stroke-width: 1.5; opacity: 1; }
 #meas2d text { fill: #ffdb38; font: 11px/1 inherit; font-family: inherit; paint-order: stroke; stroke: rgba(11, 11, 12, 0.9); stroke-width: 3px; }
+
+/* hand-placed distance measurements (right-click twice): dots, a line and the length in mm */
+.dots { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
+.dots circle { fill: #ffdb38; stroke: rgba(11, 11, 12, 0.9); stroke-width: 1; }
+.dots line { stroke: #ffdb38; stroke-width: 1.5; }
+.dots text { fill: #ffdb38; font-size: 12px; font-family: inherit; paint-order: stroke; stroke: rgba(11, 11, 12, 0.9); stroke-width: 3px; }
+.dots .far { opacity: 0.4; }
+.dots .far circle { fill: none; stroke: #ffdb38; }
