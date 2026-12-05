@@ -59,7 +59,7 @@ makes the crosshair lines run straight through from one pane to the next.
 
 The planes share one crosshair. Each plane has a colour (axial red, coronal green, sagittal blue),
 and a line of that colour in another pane shows where that plane cuts it. One plane is the main one,
-outlined in its colour: it cuts the 3D view, and it is the one that zooms and shows the artery marks.
+marked `cuts 3d` next to its name: it cuts the 3D view, and it is the one that zooms and shows the artery marks.
 
 ## Controls
 
@@ -83,8 +83,9 @@ outlined in its colour: it cuts the 3D view, and it is the one that zooms and sh
 | slice view, cut face in 3D | right-click | place a yellow dot; a dashed line then follows the cursor with the distance so far, and a second right-click sets it. Dots can be on different slices |
 | | `esc` / `backspace` | clear the dots |
 | anywhere | `Q` / `layout` | 2 × 2 layout: axial, sagittal and coronal next to the 3D view |
-| 2 × 2 layout | drag (or click) in a plane | move the crosshair: the other two planes go to that spot |
-| | alt-drag or right-drag | window / level |
+| 2 × 2 layout | drag in a plane | window / level, as in the single layout |
+| | drag the crosshair | its middle moves both lines, one line moves just that plane |
+| | click in a plane | put the crosshair there: the other two planes go to that spot |
 | | wheel over a plane | step that plane |
 | | right-click, hover | measuring dots and the HU readout work in every plane |
 | | click a plane's name / double-click it | make it the main plane |

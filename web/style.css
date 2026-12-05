@@ -282,7 +282,7 @@ header > * { flex: none; }
 #stage.quad .aux[data-ax="1"], #stage.quad.a1 #v2 { grid-area: 2 / 2; }
 #stage.quad.a0 .aux[data-ax="0"], #stage.quad.a1 .aux[data-ax="1"], #stage.quad.a2 .aux[data-ax="2"] { display: none; }
 #stage.quad > section { border: 0; box-shadow: inset 0 0 0 1px #19191b; }
-#stage.quad #v2 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 65%, #000); }
+#stage.quad .aux, #stage.quad #v2 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 55%, #000); }
 #stage.quad #pos::first-line { color: var(--pc); }
 #stage.quad #v2 .help, #stage.quad #legend { display: none; }
 .help .q { display: none; }
