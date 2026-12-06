@@ -171,7 +171,14 @@ function bindPane(el, ax, main) {
     lift(e);
     const still = drag && !drag.fired && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
     if (still && drag.other) placeDot(probe(e));
-    else if (still && state.quad && !e.shiftKey) moveCross(probe(e), ax());
+    else if (still) {
+      // a click keeps the structure under it alone (again: all back), as a click on its legend row;
+      // shift-click keeps it too. In 2 x 2 the click also moves the crosshair there
+      const p = probe(e), id = p[4] && state.labels && shown(p[4]) ? p[4] : 0;
+      if (id) pinLegend([id], e.shiftKey);
+      else if (pinIds && !e.shiftKey) pinLegend(null);
+      if (state.quad && !e.shiftKey) moveCross(p, ax());
+    }
     drag = null;
   });
   el.addEventListener("pointercancel", (e) => { lift(e); drag = null; });
