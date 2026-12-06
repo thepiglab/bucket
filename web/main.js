@@ -1126,6 +1126,8 @@ function progress(p) {
   const el = $("progress");
   el.classList.toggle("on", p !== null);
   if (p !== null) el.style.width = `${p * 100}%`;
+  // while a scan loads, the pig comes out of the bucket at the same rate (style.css, #loader)
+  if (p !== null) $("loader").style.setProperty("--p", p);
 }
 
 async function fetchBytes(url, onProgress) {
@@ -1152,10 +1154,17 @@ async function load(getBytes, scan = {}) {
   clearDots();
   const live = () => token === state.load;
   $("msg").textContent = "";
+  // the loading screen covers the stage from the first byte; a scan that fails to arrive
+  // leaves the one on screen as it was
+  const had = stage.classList.contains("ready");
+  let begun = false;
+  stage.classList.remove("ready");
+  stage.classList.add("loading");
   progress(0.01);
   try {
     const bytes = await getBytes((f) => live() && progress(0.4 * f));
     if (!live()) return;
+    begun = true;
     viewer.begin_load(bytes);
     setLabels(null);
     setLabelmap([]);
@@ -1176,13 +1185,16 @@ async function load(getBytes, scan = {}) {
     setAxis(state.axis);
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
+    stage.classList.remove("loading");
     readout();
     state.scan = scan;
     for (const b of $("tools").querySelectorAll("button")) b.disabled = false;
     await loadLabels(scan, live);
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
+    if (live() && had && !begun) stage.classList.add("ready");
   } finally {
+    if (live()) stage.classList.remove("loading");
     if (live()) progress(null);
   }
 }
