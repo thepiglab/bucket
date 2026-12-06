@@ -52,8 +52,11 @@
       </div>
       <div class="tool" data-t="ai">
         <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">m1 · network</button>
-        <button data-a="run" title="find the motor cortex with the neural network">find</button><output></output>
-        <span class="ver"><button data-a="ver" data-v="v5" title="first network: 2.8 M weights, 5.7 MB">v5</button><button data-a="ver" data-v="v7" title="second network: 8.7 M weights, 17 MB">v7</button><button data-a="ver" data-v="v8" class="on" title="newest network: 8.8 M weights, 17 MB">v8</button></span>
+        <button data-a="run" title="find the motor cortex and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
+      </div>
+      <div class="tool brain-row" data-t="brain" hidden>
+        <button class="dot" data-a="vis" title="show / hide the other brain structures the network found"></button><span>whole brain</span>
+        <span class="ver bmodes"><button data-a="bmode" data-v="all" class="on" title="every structure">all</button><button data-a="bmode" data-v="eloquent" title="only sensory, motor and language cortex, insula, deep grey matter and ventricles">eloquent</button></span>
       </div>
       <div class="tool" data-t="cl">
         <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">m1 · classical</button>
@@ -106,6 +109,7 @@
       <dt>drag</dt><dd>window / level</dd>
       <dt>hover</dt><dd>read HU</dd>
       <dt>right-click</dt><dd>measure: two dots give mm</dd>
+      <dt>legend</dt><dd>hover: only that label · click: keep it</dd>
     </dl>
     <output class="c tl" id="pos"></output>
     <output class="c bl" id="wl"></output>

@@ -210,7 +210,7 @@ impl Renderer {
         let lab_dummy = tex(&gl, GL::TEXTURE_3D, GL::NEAREST)?;
         gl.tex_storage_3d(GL::TEXTURE_3D, 1, GL::R8, 1, 1, 1);
         let lab_lut = tex(&gl, GL::TEXTURE_2D, GL::NEAREST)?;
-        gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::RGBA8, 256, 1);
+        gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::RGBA8, 256, 2);
 
         Ok(Renderer {
             vol_prog: Prog::new(&gl, QUAD_VS, VOLUME_FS)?,
@@ -283,7 +283,7 @@ impl Renderer {
         let gl = &self.gl;
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.lab_lut));
         gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(
-            GL::TEXTURE_2D, 0, 0, 0, 256, 1, GL::RGBA, GL::UNSIGNED_BYTE, Some(rgba),
+            GL::TEXTURE_2D, 0, 0, 0, 256, 2, GL::RGBA, GL::UNSIGNED_BYTE, Some(rgba),
         )
         .map_err(|_| "label colour upload failed".to_string())
     }

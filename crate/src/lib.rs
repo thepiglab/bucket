@@ -443,8 +443,8 @@ impl Viewer {
 
     /// Colours of the label ids: 256 RGBA bytes quadruples, indexed by id.
     pub fn set_label_colors(&mut self, rgba: Vec<u8>) -> Result<(), JsValue> {
-        if rgba.len() != 1024 {
-            return Err(js("expected 256 RGBA colours"));
+        if rgba.len() != 2048 {
+            return Err(js("expected 2 x 256 RGBA colours"));
         }
         self.r.set_label_lut(&rgba).map_err(js)
     }
@@ -528,7 +528,7 @@ impl Viewer {
                     vec![0u8; tube.len()]
                 };
                 for (dst, &t) in ids.iter_mut().zip(&tube) {
-                    if t != 0 && *dst == 0 {
+                    if t != 0 && (*dst == 0 || *dst >= 11) {
                         *dst = t;
                     }
                 }
@@ -601,11 +601,11 @@ impl Viewer {
                 self.m1_cm3 = [stats.left_cm3 as f32, stats.right_cm3 as f32, if stats.vertex_cut { 1.0 } else { 0.0 }];
                 let mut ids = if self.label_ids.len() == mask.len() {
                     let mut prev = std::mem::take(&mut self.label_ids);
-                    // drop the previous network result; where both methods agreed (9 / 10)
-                    // the classical result (7 / 8) stays
+                    // drop the previous network result (M1 3/4 + whole-brain 11..=38);
+                    // where both methods agreed (9 / 10) the classical result (7 / 8) stays
                     for v in &mut prev {
                         match *v {
-                            3 | 4 => *v = 0,
+                            3 | 4 | 11..=38 => *v = 0,
                             9 | 10 => *v -= 2,
                             _ => {}
                         }
@@ -616,10 +616,16 @@ impl Viewer {
                 };
                 for (dst, &m) in ids.iter_mut().zip(&mask) {
                     if m != 0 {
-                        match *dst {
-                            0 => *dst = m,
-                            7 | 8 => *dst += 2,
-                            _ => {}
+                        if m >= 11 {
+                            if *dst == 0 {
+                                *dst = m;
+                            }
+                        } else {
+                            match *dst {
+                                0 => *dst = m,
+                                7 | 8 => *dst += 2,
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -731,7 +737,7 @@ impl Viewer {
                 for (dst, &m) in ids.iter_mut().zip(&mask) {
                     if m != 0 {
                         match *dst {
-                            0 => *dst = m + 4,
+                            0 | 11..=38 => *dst = m + 4,
                             3 | 4 => *dst += 6,
                             _ => {}
                         }

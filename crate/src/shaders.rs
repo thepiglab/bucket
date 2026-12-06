@@ -92,10 +92,12 @@ const int MAX_STEPS = 4096;
 float hu(vec3 p) { return texture(uVol, p).r; }
 
 // Colour of the label at p; alpha 0 where there is none.
-vec4 label(vec3 p) {
+// Row 0 of the table is for cut surfaces, row 1 for what a ray meets inside the volume:
+// a structure that wraps the others (CSF, white matter) can be left out of row 1.
+vec4 label(vec3 p, int row) {
   if (uLabOn < 0.5) return vec4(0.0);
   int id = int(texture(uLab, p).r * 255.0 + 0.5);
-  return id > 0 ? texelFetch(uLabLUT, ivec2(id, 0), 0) : vec4(0.0);
+  return id > 0 ? texelFetch(uLabLUT, ivec2(id, row), 0) : vec4(0.0);
 }
 
 // Distance (mm) to leave the skip-grid cell containing p.
@@ -123,7 +125,7 @@ void main() {
     vec3 pc = clamp(ro + rt * tn, uLo, uHi);
     float h = hu(pc);
     if (h > CAP_MIN) {
-      vec4 lc = label(pc);
+      vec4 lc = label(pc, 0);
       o = vec4(mix(vec3(clamp((h - uWin.x) * uWin.y, 0.0, 1.0)), lc.rgb, 0.5 * lc.a), 1.0);
       return;
     }
@@ -147,7 +149,7 @@ void main() {
         continue;
       }
       m = max(m, hu(p));
-      if (lab.a == 0.0) lab = label(p);
+      if (lab.a == 0.0) lab = label(p, 1);
       t += uStep;
     }
     float v = clamp((m - MIP_WIN.x) * MIP_WIN.y, 0.0, 1.0);
@@ -170,10 +172,10 @@ void main() {
       continue;
     }
     vec4 c = texture(uTF, vec2((hu(p) + 1024.0) / 4096.0, 0.5));
-    vec4 lc = label(p);
+    vec4 lc = label(p, 1);
     if (lc.a > 0.0) {
-      c.rgb = mix(c.rgb, lc.rgb, 0.8);
-      c.a = max(c.a, 0.45);
+      c.rgb = mix(c.rgb, lc.rgb, 0.8 * lc.a);
+      c.a = max(c.a, 0.45 * lc.a);
     }
     if (c.a > 0.002) {
       vec3 g = vec3(

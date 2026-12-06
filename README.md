@@ -108,7 +108,8 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | tools panel | dot | show / hide that tool's result |
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
-| | `v5` / `v7` / `v8` | pick a motor cortex network and run it |
+| | `all` / `eloquent` on the whole brain row | every structure the network found, or only the ones surgery steers around |
+| legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
 | | `run all` | run all three; with both motor cortex results it shows their Dice |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
 | | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
@@ -164,7 +165,7 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result. Hovering a legend row draws only that label (a swatch, only that side); a click keeps it that way until you click it again or press esc, and shift-click keeps several.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
@@ -173,6 +174,19 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
+| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | after `find` on the `m1 · network` row | the same network run that finds M1 |
+
+The network labels the whole brain in one run. Besides M1 it marks the postcentral gyrus (S1),
+superior frontal gyrus / SMA, paracentral lobule, caudal middle frontal (premotor), Broca's and
+Wernicke's areas and their right-side counterparts, superior parietal lobule, insula, the rest
+of the frontal cortex, temporal and occipital cortex, deep grey matter, lateral ventricles,
+white matter, the fluid around the brain with the 3rd and 4th ventricle, and brainstem with
+cerebellum. The `whole brain` row in the tools panel shows or hides them; `eloquent` keeps
+only sensory, motor and language cortex, insula, deep grey matter and the lateral ventricles.
+
+White matter and the fluid around the brain wrap everything else, so they are drawn on cut
+surfaces only (the slices and the cap of the 3D cut), not inside the 3D volume, and they come
+last in the legend. Hover or click their legend row to see them in 3D as well.
 
 | scan | MMA tree, L / R | M1 (NCCT slices) |
 |---|---|---|
@@ -296,17 +310,11 @@ The shipped network was trained on all subjects but the two demo subjects; on th
 it reaches Dice 0.87 and a surface distance of 0.8 mm. A scan takes 2.5 to 4.5 s in the browser
 and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M weights (5.7 MB as 16-bit floats).
 
-Three networks ship with the viewer; `v5` / `v7` / `v8` on the network row picks one and runs it
-(`v8` is the default, and the numbers in this section are for `v5`).
-
-| | file in `web/models/` | weights | size | Dice vs MRI reference (298 scans, held out per fold) | browser, 0188 CTA |
-|---|---|---|---|---|---|
-| `v5` | `m1_unet3d_v5_f16.bin` | 2.8 M | 5.7 MB | 0.812 | 2.5 s |
-| `v7` | `m1_unet3d_v7_f16.bin` | 8.7 M | 17 MB | 0.825 | 3.2 s |
-| `v8` | `m1_unet3d_f16.bin` | 8.8 M | 17 MB | 0.827 | 4.2 s |
-
-`v7` and `v8` are trained with `tools/m1/train_m1_unet_v7.py` and `train_m1_unet_v8.py`; `v8` adds a
-third input channel (a 10 to 50 HU window that separates grey matter from white matter and fluid).
+The numbers in this section are for that M1-only network. The network the viewer ships now
+(`web/models/m1_unet3d_f16.bin`, 9.5 M weights, 18 MB) is a later one that labels 16 more
+structures in the same run (see [Labels](#labels)); its M1 goes through the same full-resolution
+refinement, and a scan takes 6 to 11 s in the browser. Its training scripts and held-out
+numbers are not in this repository yet.
 
 | check | result |
 |---|---|

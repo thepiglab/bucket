@@ -190,7 +190,8 @@ impl M1Weights {
         let flags = if ver >= 4 { r.u32()? } else { 0 };
         let gm_ch = (flags & 1) != 0;
         let raw_ch = if gm_ch { in_ch.saturating_sub(1) } else { in_ch };
-        if dims != MASTER_DIMS || n_cls < 3 || n_ops > 4096 || (raw_ch != 2 && raw_ch != 3) {
+        let dims_ok = dims.iter().all(|&d| d >= 16 && d <= 256 && d % 16 == 0);
+        if !dims_ok || n_cls < 3 || n_ops > 4096 || raw_ch < 2 || raw_ch > 16 {
             return Err(format!("unsupported M1 net: dims {dims:?}, {n_cls} classes, {in_ch} ch (gm={gm_ch}), {n_ops} ops"));
         }
         let mut ops = Vec::with_capacity(n_ops);
@@ -1610,11 +1611,28 @@ impl Vm {
 
     /// `master` is `[in_ch, 128, 160, 96]` from `sample_master_ch`.
     pub fn new_with_channels(master: Vec<f32>, in_ch: usize) -> Self {
+        Self::new_with_dims(master, in_ch, MASTER_DIMS)
+    }
+
+    /// General constructor for any model dims (`[in_ch, nx, ny, nz]`, e.g. `128x160x96` or `96x96x80`).
+    pub fn new_with_dims(data: Vec<f32>, in_ch: usize, dims: [usize; 3]) -> Self {
         Self {
-            cur: Tensor { c: in_ch, dims: MASTER_DIMS, data: master },
+            cur: Tensor { c: in_ch, dims, data },
             slots: Default::default(),
             pc: 0,
         }
+    }
+
+    /// True if the final two ops are a plain `[Op::Pw(c0 -> n_cls*8, act=0), Op::D2s]` tail that can
+    /// stream directly into `argmax` + selected probabilities without allocating `n_cls * vol * 4B`.
+    fn can_stream_tail(w: &M1Weights) -> bool {
+        if w.n_cls <= 5 || w.ops.len() < 2 {
+            return false;
+        }
+        matches!(
+            (&w.ops[w.ops.len() - 2], &w.ops[w.ops.len() - 1]),
+            (Op::Pw { c_out, act: 0, .. }, Op::D2s) if *c_out == w.n_cls * 8
+        )
     }
 
     pub fn done(&self, w: &M1Weights) -> bool {
@@ -1623,6 +1641,11 @@ impl Vm {
 
     /// Run one op. Returns the fraction of ops done.
     pub fn step(&mut self, w: &M1Weights) -> Result<f32, String> {
+        if Self::can_stream_tail(w) && self.pc + 2 == w.ops.len() {
+            // Defer final [Pw, D2s] to streaming softmax in `into_multiclass` (saves ~250 MB RAM for n_cls=33!).
+            self.pc = w.ops.len();
+            return Ok(1.0);
+        }
         let Some(op) = w.ops.get(self.pc) else {
             return Ok(1.0);
         };
@@ -1714,28 +1737,190 @@ impl Vm {
         Ok(self.pc as f32 / w.ops.len() as f32)
     }
 
-    /// Softmax of the final logits -> `(prob_left, prob_right)` on the master grid.
-    pub fn into_lr_probs(self, w: &M1Weights) -> Result<(Vec<f32>, Vec<f32>), String> {
+    /// Multi-class streaming output (`argmax` + merged `M1_L/R` and `BA4_L/R` probs) using `< 2 MB` tail RAM.
+    pub fn into_multiclass(self, w: &M1Weights) -> Result<MultiClassOutput, String> {
         let t = self.cur;
-        let n = t.vol();
-        if t.c != w.n_cls || t.dims != MASTER_DIMS {
-            return Err(format!("M1 net: output is {} x {:?}", t.c, t.dims));
+        let out_dims = w.dims;
+        let out_n = out_dims[0] * out_dims[1] * out_dims[2];
+        let merge_m1 = w.n_cls == 33 || w.n_cls == 7; // v9: M1_full = M1_post(1/2) + M1_ant(3/4)
+
+        let mut argmax = vec![0u8; out_n];
+        let mut m1_l = vec![0.0f32; out_n];
+        let mut m1_r = vec![0.0f32; out_n];
+        let mut ba4_l = vec![0.0f32; out_n];
+        let mut ba4_r = vec![0.0f32; out_n];
+
+        if Self::can_stream_tail(w) && t.dims == [out_dims[0] / 2, out_dims[1] / 2, out_dims[2] / 2] {
+            let Op::Pw { c_in, c_out, w: pw_w, b: pw_b, .. } = &w.ops[w.ops.len() - 2] else {
+                unreachable!();
+            };
+            if t.c != *c_in || *c_out != w.n_cls * 8 {
+                return Err(format!("M1 streaming tail mismatch: cur c={} expected {}", t.c, c_in));
+            }
+            let [hx, hy, hz] = t.dims;
+            let hv = hx * hy * hz;
+            let n_cls = w.n_cls;
+            let [_, ny, nz] = out_dims;
+            let c_in = *c_in;
+
+            // Process 2 full-resolution X slices (one half-res hx) at a time in parallel!
+            let yz2 = 2 * ny * nz;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use rayon::prelude::*;
+                argmax.par_chunks_mut(yz2)
+                    .zip(m1_l.par_chunks_mut(yz2))
+                    .zip(m1_r.par_chunks_mut(yz2))
+                    .zip(ba4_l.par_chunks_mut(yz2))
+                    .zip(ba4_r.par_chunks_mut(yz2))
+                    .enumerate()
+                    .for_each(|(x, ((((am_s, ml_s), mr_s), bl_s), br_s))| {
+                        stream_pw_d2s_slice(
+                            &t.data, hv, c_in, hy, hz, ny, nz, n_cls, merge_m1, x, pw_w, pw_b,
+                            am_s, ml_s, mr_s, bl_s, br_s,
+                        );
+                    });
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                for x in 0..hx {
+                    let off = x * yz2;
+                    stream_pw_d2s_slice(
+                        &t.data, hv, c_in, hy, hz, ny, nz, n_cls, merge_m1, x, pw_w, pw_b,
+                        &mut argmax[off..off + yz2],
+                        &mut m1_l[off..off + yz2],
+                        &mut m1_r[off..off + yz2],
+                        &mut ba4_l[off..off + yz2],
+                        &mut ba4_r[off..off + yz2],
+                    );
+                }
+            }
+            return Ok(MultiClassOutput { dims: out_dims, n_cls, argmax, m1_l, m1_r, ba4_l, ba4_r });
         }
-        let mut pl = vec![0.0f32; n];
-        let mut pr = vec![0.0f32; n];
+
+        // Standard materialized path (n_cls <= 5 or non-d2s tail)
+        if t.c != w.n_cls || t.dims != out_dims {
+            return Err(format!("M1 net: output is {} x {:?}, expected {} x {:?}", t.c, t.dims, w.n_cls, out_dims));
+        }
+        let n = t.vol();
         for i in 0..n {
             let mut m = f32::NEG_INFINITY;
+            let mut best_c = 0usize;
             for c in 0..t.c {
-                m = m.max(t.data[c * n + i]);
+                let v = t.data[c * n + i];
+                if v > m {
+                    m = v;
+                    best_c = c;
+                }
             }
             let mut sum = 0.0f32;
             for c in 0..t.c {
                 sum += (t.data[c * n + i] - m).exp();
             }
-            pl[i] = (t.data[n + i] - m).exp() / sum;
-            pr[i] = (t.data[2 * n + i] - m).exp() / sum;
+            let inv = 1.0 / sum;
+            argmax[i] = best_c as u8;
+            let p1 = (t.data[n + i] - m).exp() * inv;
+            let p2 = (t.data[2 * n + i] - m).exp() * inv;
+            ba4_l[i] = p1;
+            ba4_r[i] = p2;
+            if merge_m1 {
+                let p3 = (t.data[3 * n + i] - m).exp() * inv;
+                let p4 = (t.data[4 * n + i] - m).exp() * inv;
+                m1_l[i] = p1 + p3;
+                m1_r[i] = p2 + p4;
+            } else {
+                m1_l[i] = p1;
+                m1_r[i] = p2;
+            }
         }
-        Ok((pl, pr))
+        Ok(MultiClassOutput { dims: out_dims, n_cls: w.n_cls, argmax, m1_l, m1_r, ba4_l, ba4_r })
+    }
+
+    /// Softmax of the final logits -> `(prob_left, prob_right)` on the master grid.
+    /// Backwards compatible across v2/v3/v4 (`n_cls=3..5`) AND v9 (`n_cls=33` -> merged `M1_post + M1_ant`).
+    pub fn into_lr_probs(self, w: &M1Weights) -> Result<(Vec<f32>, Vec<f32>), String> {
+        let out = self.into_multiclass(w)?;
+        Ok((out.m1_l, out.m1_r))
+    }
+}
+
+pub struct MultiClassOutput {
+    pub dims: [usize; 3],
+    pub n_cls: usize,
+    pub argmax: Vec<u8>,
+    pub m1_l: Vec<f32>,
+    pub m1_r: Vec<f32>,
+    pub ba4_l: Vec<f32>,
+    pub ba4_r: Vec<f32>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_pw_d2s_slice(
+    src: &[f32],
+    hv: usize,
+    c_in: usize,
+    hy: usize,
+    hz: usize,
+    ny: usize,
+    nz: usize,
+    n_cls: usize,
+    merge_m1: bool,
+    hx_idx: usize,
+    pw_w: &[f32],
+    pw_b: &[f32],
+    am_s: &mut [u8],
+    ml_s: &mut [f32],
+    mr_s: &mut [f32],
+    bl_s: &mut [f32],
+    br_s: &mut [f32],
+) {
+    let mut feat = vec![0.0f32; c_in];
+    let mut logits = vec![0.0f32; n_cls];
+    for y in 0..hy {
+        for z in 0..hz {
+            let h_off = (hx_idx * hy + y) * hz + z;
+            for ci in 0..c_in {
+                feat[ci] = src[ci * hv + h_off];
+            }
+            for sub in 0..8usize {
+                let (dx, dy, dz) = ((sub >> 2) & 1, (sub >> 1) & 1, sub & 1);
+                let mut mx = f32::NEG_INFINITY;
+                let mut best_c = 0usize;
+                for c in 0..n_cls {
+                    let oc = c * 8 + sub;
+                    let wrow = &pw_w[oc * c_in..(oc + 1) * c_in];
+                    let mut acc = pw_b[oc];
+                    for ci in 0..c_in {
+                        acc += wrow[ci] * feat[ci];
+                    }
+                    logits[c] = acc;
+                    if acc > mx {
+                        mx = acc;
+                        best_c = c;
+                    }
+                }
+                let mut sum = 0.0f32;
+                for &v in &logits {
+                    sum += (v - mx).exp();
+                }
+                let inv = 1.0 / sum;
+                let out_i = (dx * ny + (2 * y + dy)) * nz + (2 * z + dz);
+                am_s[out_i] = best_c as u8;
+                let p1 = (logits[1] - mx).exp() * inv;
+                let p2 = (logits[2] - mx).exp() * inv;
+                bl_s[out_i] = p1;
+                br_s[out_i] = p2;
+                if merge_m1 {
+                    let p3 = (logits[3] - mx).exp() * inv;
+                    let p4 = (logits[4] - mx).exp() * inv;
+                    ml_s[out_i] = p1 + p3;
+                    mr_s[out_i] = p2 + p4;
+                } else {
+                    ml_s[out_i] = p1;
+                    mr_s[out_i] = p2;
+                }
+            }
+        }
     }
 }
 
@@ -1967,14 +2152,108 @@ pub fn refine_m1_fullres(
     Ok((out, M1Stats { left_cm3: cnt_l as f64 * vox_cm3, right_cm3: cnt_r as f64 * vox_cm3, vertex_cut: ic.vertex_cut() }))
 }
 
+/// Label ID offset for the 28 non-M1 whole-brain structures (`cls 5..=32` -> IDs `11..=38`),
+/// keeping legacy viewer IDs `1..=10` (MMA, M1 network, MMA groove, M1 classical, M1 both) intact.
+pub const WHOLEBRAIN_ID_OFFSET: u8 = 6;
+
+/// Project 33-class master-grid `argmax` (classes `5..=32` -> label IDs `11..=38`) onto the
+/// native scan grid inside the intracranial box, gated to intracranial non-bone/non-air HU
+/// (`-40 < HU < 220`), without ever overwriting already-refined M1 (`out[gi] != 0`) voxels.
+pub fn project_wholebrain_fullres(
+    vol: &dyn VolumeGrid,
+    ic: &IcBox,
+    argmax: &[u8],
+    out: &mut [u8],
+    fortran_order: bool,
+) -> Result<(), String> {
+    let [nx, ny, nz] = vol.dims();
+    let affine = vol.affine();
+    let ainv = mat4_inv_affine(&affine)?;
+    let [bx, by, bz] = MASTER_DIMS;
+    let span = [ic.hi_w[0] - ic.lo_w[0], ic.hi_w[1] - ic.lo_w[1], ic.hi_w[2] - ic.lo_w[2]];
+    if argmax.len() != bx * by * bz || out.len() != nx * ny * nz {
+        return Err("wholebrain projection size mismatch".into());
+    }
+
+    // 1. Native voxel crop covering the intracranial box [ic.lo_w, ic.hi_w]
+    let mut v_lo = [isize::MAX; 3];
+    let mut v_hi = [isize::MIN; 3];
+    for &x in &[ic.lo_w[0], ic.hi_w[0]] {
+        for &y in &[ic.lo_w[1], ic.hi_w[1]] {
+            for &z in &[ic.lo_w[2], ic.hi_w[2]] {
+                let v = mat4_mul_pt(&ainv, [x, y, z]);
+                for a in 0..3 {
+                    v_lo[a] = v_lo[a].min(v[a].floor() as isize);
+                    v_hi[a] = v_hi[a].max(v[a].ceil() as isize + 1);
+                }
+            }
+        }
+    }
+    let n_nat = [nx, ny, nz];
+    let mut clo = [0usize; 3];
+    let mut chi = [0usize; 3];
+    for a in 0..3 {
+        clo[a] = v_lo[a].clamp(0, n_nat[a] as isize) as usize;
+        chi[a] = v_hi[a].clamp(0, n_nat[a] as isize) as usize;
+        if chi[a] <= clo[a] {
+            return Ok(());
+        }
+    }
+
+    // 2. Precompute linear affine increments from native voxel (gx, gy, gz) -> master grid index
+    let scale = [bx as f64 / span[0], by as f64 / span[1], bz as f64 / span[2]];
+    let w0 = mat4_mul_pt(&affine, [clo[0] as f64, clo[1] as f64, clo[2] as f64]);
+    let f0 = [
+        (w0[0] - ic.lo_w[0]) * scale[0],
+        (w0[1] - ic.lo_w[1]) * scale[1],
+        (w0[2] - ic.lo_w[2]) * scale[2],
+    ];
+    // Column deltas of affine * scale
+    let dx = [affine[0][0] * scale[0], affine[1][0] * scale[1], affine[2][0] * scale[2]];
+    let dy = [affine[0][1] * scale[0], affine[1][1] * scale[1], affine[2][1] * scale[2]];
+    let dz = [affine[0][2] * scale[0], affine[1][2] * scale[1], affine[2][2] * scale[2]];
+
+    let (bxf, byf, bzf) = (bx as f64, by as f64, bz as f64);
+    for gx in clo[0]..chi[0] {
+        let lx = (gx - clo[0]) as f64;
+        let fx_x = f0[0] + lx * dx[0];
+        let fy_x = f0[1] + lx * dx[1];
+        let fz_x = f0[2] + lx * dx[2];
+        for gy in clo[1]..chi[1] {
+            let ly = (gy - clo[1]) as f64;
+            let mut fx = fx_x + ly * dy[0];
+            let mut fy = fy_x + ly * dy[1];
+            let mut fz = fz_x + ly * dy[2];
+            for gz in clo[2]..chi[2] {
+                if fx >= 0.0 && fx < bxf && fy >= 0.0 && fy < byf && fz >= 0.0 && fz < bzf {
+                    let gi = if fortran_order { (gz * ny + gy) * nx + gx } else { (gx * ny + gy) * nz + gz };
+                    if out[gi] == 0 {
+                        let c = argmax[((fx as usize) * by + (fy as usize)) * bz + (fz as usize)];
+                        if (5..=32).contains(&c) {
+                            let hu = vol.get_f32(gx, gy, gz);
+                            if hu > -40.0 && hu < 220.0 {
+                                out[gi] = c + WHOLEBRAIN_ID_OFFSET;
+                            }
+                        }
+                    }
+                }
+                fx += dz[0];
+                fy += dz[1];
+                fz += dz[2];
+            }
+        }
+    }
+    Ok(())
+}
+
 // --------------------------------------------------------------------------------------
 // Incremental session (browser)
 // --------------------------------------------------------------------------------------
 enum Phase {
     FindBox,
     Master { ic: IcBox },
-    Net { ic: IcBox, master: Option<Vec<f32>>, vm: Vm, first: Option<(Vec<f32>, Vec<f32>)> },
-    Refine { ic: IcBox, pl: Vec<f32>, pr: Vec<f32> },
+    Net { ic: IcBox, master: Option<Vec<f32>>, vm: Vm, first: Option<(Vec<f32>, Vec<f32>, Option<Vec<u8>>)> },
+    Refine { ic: IcBox, pl: Vec<f32>, pr: Vec<f32>, argmax: Option<Vec<u8>> },
     Done,
 }
 
@@ -2020,22 +2299,28 @@ impl M1Session {
                     self.phase = Phase::Net { ic, master, vm, first };
                     return Ok(progress);
                 }
-                let (pl, pr) = vm.into_lr_probs(w)?;
+                let mc = vm.into_multiclass(w)?;
+                let (pl, pr) = (mc.m1_l, mc.m1_r);
+                let am = (w.n_cls >= 33).then_some(mc.argmax);
                 self.phase = match (first, master) {
                     (None, Some(m)) => {
                         let flipped = flip_x(&m, w.in_ch, MASTER_DIMS);
-                        Phase::Net { ic, master: None, vm: Vm::new_with_channels(flipped, w.in_ch), first: Some((pl, pr)) }
+                        Phase::Net { ic, master: None, vm: Vm::new_with_channels(flipped, w.in_ch), first: Some((pl, pr, am)) }
                     }
-                    (Some((mut fl, mut fr)), _) => {
+                    (Some((mut fl, mut fr, fam)), _) => {
                         merge_flipped(&mut fl, &mut fr, &pl, &pr);
-                        Phase::Refine { ic, pl: fl, pr: fr }
+                        Phase::Refine { ic, pl: fl, pr: fr, argmax: fam }
                     }
-                    (None, None) => Phase::Refine { ic, pl, pr },
+                    (None, None) => Phase::Refine { ic, pl, pr, argmax: am },
                 };
                 Ok(progress)
             }
-            Phase::Refine { ic, pl, pr } => {
-                self.result = Some(refine_m1_fullres(vol, &ic, &pl, &pr, self.left_id, self.right_id, self.fortran_order)?);
+            Phase::Refine { ic, pl, pr, argmax } => {
+                let (mut mask, stats) = refine_m1_fullres(vol, &ic, &pl, &pr, self.left_id, self.right_id, self.fortran_order)?;
+                if let Some(am) = argmax {
+                    project_wholebrain_fullres(vol, &ic, &am, &mut mask, self.fortran_order)?;
+                }
+                self.result = Some((mask, stats));
                 Ok(1.0)
             }
             Phase::Done => Ok(1.0),
@@ -2402,6 +2687,99 @@ mod tests {
             let exp = apply_axis(&t1, 0, 1.63);
             let max_d = got.iter().zip(&exp).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(max_d < 1e-5, "gaussian_filter_3d max_d = {max_d}");
+        }
+
+        // 5. Streaming [Op::Pw, Op::D2s] + 33-class softmax exact parity vs materialized path
+        {
+            let dims = [16, 16, 16];
+            let hdims = [8, 8, 8];
+            let c_in = 12;
+            let n_cls = 33;
+            let hv = hdims[0] * hdims[1] * hdims[2];
+            let ov = dims[0] * dims[1] * dims[2];
+            let inp = mk(c_in * hv, 91);
+            let pw_w = mk((n_cls * 8) * c_in, 92);
+            let pw_b = mk(n_cls * 8, 93);
+            let weights = M1Weights {
+                dims,
+                n_cls,
+                in_ch: c_in,
+                gm_ch: false,
+                ops: vec![
+                    Op::Pw { c_in, c_out: n_cls * 8, act: 0, w: pw_w.clone(), b: pw_b.clone() },
+                    Op::D2s,
+                ],
+            };
+            let mut vm = Vm::new_with_dims(inp.clone(), c_in, hdims);
+            while !vm.done(&weights) {
+                vm.step(&weights).unwrap();
+            }
+            let got = vm.into_multiclass(&weights).unwrap();
+
+            // Reference materialized conv1 -> depth_to_space -> softmax
+            let t0 = Tensor { c: c_in, dims: hdims, data: inp };
+            let t1 = conv1(&t0, n_cls * 8, &pw_w, &pw_b, 0);
+            let t2 = depth_to_space(&t1);
+            let mut max_d = 0.0f32;
+            let mut max_b = 0.0f32;
+            for i in 0..ov {
+                let mut mx = f32::NEG_INFINITY;
+                let mut best_c = 0usize;
+                for c in 0..n_cls {
+                    let v = t2.data[c * ov + i];
+                    if v > mx { mx = v; best_c = c; }
+                }
+                let mut sm = 0.0f32;
+                for c in 0..n_cls { sm += (t2.data[c * ov + i] - mx).exp(); }
+                let p1 = (t2.data[ov + i] - mx).exp() / sm;
+                let p2 = (t2.data[2 * ov + i] - mx).exp() / sm;
+                let p3 = (t2.data[3 * ov + i] - mx).exp() / sm;
+                let p4 = (t2.data[4 * ov + i] - mx).exp() / sm;
+                assert_eq!(got.argmax[i] as usize, best_c, "argmax mismatch at voxel {i}");
+                max_d = max_d.max((got.m1_l[i] - (p1 + p3)).abs()).max((got.m1_r[i] - (p2 + p4)).abs());
+                max_b = max_b.max((got.ba4_l[i] - p1).abs()).max((got.ba4_r[i] - p2).abs());
+            }
+            assert!(max_d < 1e-6 && max_b < 1e-6, "streaming 33-cls parity max_d={max_d} max_b={max_b}");
+        }
+
+        // 6. project_wholebrain_fullres preserves M1 (3/4), gates bone/air, maps cls 5..=32 -> 11..=38
+        {
+            struct DummyGrid { dims: [usize; 3], data: Vec<f32> }
+            impl VolumeGrid for DummyGrid {
+                fn dims(&self) -> [usize; 3] { self.dims }
+                fn spacing(&self) -> [f64; 3] { [1.0, 1.0, 1.0] }
+                fn affine(&self) -> Mat4 {
+                    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+                }
+                fn get_f32(&self, x: usize, y: usize, z: usize) -> f32 {
+                    self.data[(z * self.dims[1] + y) * self.dims[0] + x]
+                }
+            }
+            let dims = [4, 4, 4];
+            let mut data = vec![35.0f32; 64]; // normal brain HU
+            data[0] = -1000.0; // air -> must remain 0
+            data[1] = 600.0;   // bone -> must remain 0
+            let grid = DummyGrid { dims, data };
+            let ic = IcBox {
+                lo_w: [0.0, 0.0, 0.0],
+                hi_w: [4.0, 4.0, 4.0],
+                hu_shift: 0.0,
+                top_area_cm2: 100.0,
+                bridged: false,
+                faint_bone: false,
+                skull_gap_mm: 8.0,
+                slab_cm3: 500.0,
+            };
+            let [bx, by, bz] = MASTER_DIMS;
+            let mut argmax = vec![13u8; bx * by * bz]; // Broca_L -> 13 + 6 = 19
+            argmax[0] = 5; // S1_L -> 5 + 6 = 11
+            let mut out = vec![0u8; 64];
+            out[2] = 3; // existing refined M1_L -> must NOT be overwritten
+            project_wholebrain_fullres(&grid, &ic, &argmax, &mut out, true).unwrap();
+            assert_eq!(out[0], 0, "air must be gated out");
+            assert_eq!(out[1], 0, "bone must be gated out");
+            assert_eq!(out[2], 3, "existing M1 must not be overwritten");
+            assert_eq!(out[3], 19, "brain tissue voxel must get cls + 6");
         }
     }
 }

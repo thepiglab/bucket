@@ -173,7 +173,7 @@ function placeCross() {
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true, brain: true }, brainMode: "all", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
   level: 40, width: 80,
   load: 0,
 };
@@ -299,6 +299,7 @@ const lut = new Uint8Array(1024);
     if (!(row.id > 0 && row.id < 256) || !m) continue;
     table.set(row.id, row);
     lut.set([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), 4 * row.id);
+    if (typeof row.alpha === "number") lut[4 * row.id + 3] = Math.max(0, Math.min(255, row.alpha));
   }
 }
 // Closest approach of the artery to the motor cortex: one report per motor cortex method.
@@ -306,26 +307,62 @@ let gaps = {}, gapSel = null;
 const GAP_MODES = [["ai", "network"], ["cl", "classical"]];
 const GAP_SIDES = [["left", "L"], ["right", "R"]];
 const gapMid = (s) => s.mma_voxel.map((v, i) => 0.5 * (v + s.m1_voxel[i]));
+// Hovering a legend row draws only that structure (both sides); a swatch, only that side.
+// A click keeps it that way (pinIds) until the row is clicked again or esc.
+let soloIds = null, hoverIds = null, pinIds = null;
+const soloMma = () => !soloIds || soloIds.some((id) => id <= 2 || id === 5 || id === 6);
+// an artery side ("L" / "R") stays drawn when its ids (1 / 5 or 2 / 6) are in the solo set
+const sideShown = (tag) => !soloIds || soloIds.some((id) => (id === 1 || id === 5 ? "L" : id === 2 || id === 6 ? "R" : "") === tag.slice(-1));
 const gapShown = (mode) => state.labels && state.gap && state.vis.mma && state.vis[mode];
 const gapList = () => GAP_MODES.flatMap(([mode, name]) => GAP_SIDES.filter(([side]) => gaps[mode]?.[side]).map(([side, tag]) => ({ mode, name, side, tag, s: gaps[mode][side] })));
 // Which results are drawn. Each tool owns label ids: the MMA tracer 1, 2 (and the stored
 // groove maps 5, 6), the network motor cortex 3, 4, the classical one 7, 8; 9, 10 are voxels
-// both motor cortex methods marked. `state.labels` is the master switch (key M).
-const owners = (id) => (id <= 2 || id === 5 || id === 6 ? ["mma"] : id <= 4 ? ["ai"] : id <= 8 ? ["cl"] : id <= 10 ? ["ai", "cl"] : null);
-const shown = (id) => owners(id)?.some((t) => state.vis[t]) ?? true;
-const linesShown = () => state.vis.mma;
+// both motor cortex methods marked; 11..38 are whole-brain structures from 33-class models.
+// `state.labels` is the master switch (key M).
+// The whole-brain row shows either every structure or only the ones a surgeon steers around.
+const ELOQUENT_IDS = new Set([11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 31, 32, 33, 34]);
+// Structures that wrap the others (CSF around the brain, white matter; "wrap" in labels.json)
+// are drawn on cut surfaces only: inside the 3D volume they would hide everything else.
+const wraps = (id) => !!table.get(id)?.wrap;
+const isBrain = (id) => id >= 11 && id <= 38;
+const owners = (id) => (id <= 2 || id === 5 || id === 6 ? ["mma"] : id <= 4 ? ["ai"] : id <= 8 ? ["cl"] : id <= 10 ? ["ai", "cl"] : id <= 38 ? ["brain"] : null);
+const shown = (id) => (owners(id)?.some((t) => state.vis[t]) ?? true) && (!isBrain(id) || state.brainMode === "all" || ELOQUENT_IDS.has(id));
+const linesShown = () => state.vis.mma && soloMma();
 function applyShow() {
   const masked = lut.slice();
-  for (let id = 1; id < 256; id++) if (!shown(id)) masked[4 * id + 3] = 0;
+  for (let id = 1; id < 256; id++) if (!shown(id) || (soloIds && !soloIds.includes(id))) masked[4 * id + 3] = 0;
   // a voxel both methods marked takes the colour of the one method that is shown
   for (const id of [9, 10]) {
     const from = state.vis.ai && state.vis.cl ? id : state.vis.ai ? id - 6 : id - 2;
     masked.set(lut.subarray(4 * from, 4 * from + 3), 4 * id);
   }
-  viewer.set_label_colors(masked);
-  viewer.set_labels(linesShown() ? lineData : new Float32Array(0));
-  for (const li of $("legend").children) li.hidden = !shown(+li.dataset.id);
+  // second copy of the table: what a ray meets inside the 3D volume
+  const inside = masked.slice();
+  for (let id = 1; id < 256; id++) if (wraps(id) && !soloIds?.includes(id)) inside[4 * id + 3] = 0;
+  const both = new Uint8Array(2048);
+  both.set(masked);
+  both.set(inside, 1024);
+  viewer.set_label_colors(both);
+  viewer.set_labels(arteryLines());
+  let rows = 0;
+  for (const li of $("legend").children) {
+    // a row stands for one structure; each of its swatches for one side
+    let any = false;
+    for (const sw of li.querySelectorAll("i")) {
+      const on = shown(+sw.dataset.id);
+      sw.classList.toggle("no", !on);
+      any ||= on;
+    }
+    li.hidden = !any;
+    const has = (set) => !!set && [...li.querySelectorAll("i")].some((sw) => set.includes(+sw.dataset.id));
+    li.classList.toggle("on", has(soloIds));
+    li.classList.toggle("pin", has(pinIds));
+    rows += any;
+  }
+  $("legend").classList.toggle("many", rows > 8);
+  $("legend").classList.toggle("solo", !!soloIds);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
+  for (const b of $("tools").querySelectorAll('[data-a="bmode"]')) b.classList.toggle("on", b.dataset.v === state.brainMode);
   drawGaps();
 }
 const labelName = (id) => {
@@ -352,14 +389,29 @@ function status(text, { error = false, hold = 0 } = {}) {
 let mapIds = []; // ids present in the loaded label map
 function setLabelmap(ids) {
   mapIds = ids;
-  $("legend").replaceChildren(...ids.map((id) => {
-    const li = document.createElement("li"), sw = document.createElement("i");
-    sw.style.background = table.get(id)?.color ?? "#888";
-    li.dataset.id = id;
-    li.hidden = !shown(id);
-    li.append(sw, shortName(id));
+  soloIds = hoverIds = pinIds = null;
+  toolRow("brain").hidden = !ids.some(isBrain);
+  // one legend row per id; the whole-brain structures get one row for both sides
+  const rows = new Map();
+  for (const id of ids) {
+    const key = isBrain(id) ? table.get(id)?.abbrev ?? id : id;
+    rows.set(key, [...(rows.get(key) ?? []), id]);
+  }
+  const last = (g) => +wraps(g[0]); // the wrapping structures go to the end of the legend
+  $("legend").replaceChildren(...[...rows.values()].sort((a, b) => last(a) - last(b)).map((group) => {
+    const li = document.createElement("li"), box = document.createElement("span");
+    for (const id of group) {
+      const sw = document.createElement("i");
+      sw.style.background = table.get(id)?.color ?? "#888";
+      sw.dataset.id = id;
+      if (group.length > 1) sw.title = `${labelName(id)}\nclick: keep only this side shown`;
+      box.append(sw);
+    }
+    li.title = `${group.map(labelName).join("\n")}\nclick: keep only this shown · again: show all\nshift-click: keep this one too`;
+    li.append(box, isBrain(group[0]) ? table.get(group[0])?.abbrev ?? shortName(group[0]) : shortName(group[0]));
     return li;
   }));
+  applyShow();
   labelState();
 }
 
@@ -375,11 +427,47 @@ function cycleLabels() {
   status(text, { hold: 1500 });
 }
 
+const legendIds = (e) => {
+  const li = e.target.closest?.("#legend li");
+  const sw = e.target.closest?.("#legend i");
+  return sw ? [+sw.dataset.id] : li ? [...li.querySelectorAll("i")].map((i) => +i.dataset.id) : null;
+};
+function setSolo() {
+  const ids = hoverIds ?? pinIds;
+  if (String(ids) === String(soloIds)) return;
+  soloIds = ids;
+  applyShow();
+  invalidate();
+}
+function pinLegend(ids, add = false) {
+  const same = String(ids) === String(pinIds);
+  if (add && ids && pinIds) {
+    // shift-click: add to (or take out of) the kept set
+    const out = ids.every((id) => pinIds.includes(id));
+    pinIds = out ? pinIds.filter((id) => !ids.includes(id)) : [...new Set([...pinIds, ...ids])];
+    if (!pinIds.length) pinIds = null;
+  } else pinIds = same ? null : ids;
+  // after a click the pointer still rests on the row: show the kept set, not the hover
+  hoverIds = null;
+  setSolo();
+  applyShow();
+}
+$("legend").addEventListener("pointerover", (e) => { hoverIds = legendIds(e); setSolo(); });
+$("legend").addEventListener("pointerleave", () => { hoverIds = null; setSolo(); });
+$("legend").addEventListener("click", (e) => { const ids = legendIds(e); if (ids) pinLegend(ids, e.shiftKey); });
+$("legend").addEventListener("pointerdown", (e) => e.stopPropagation()); // not a window / level drag
+
 function labelState() {
   $("legend").hidden = !state.labels;
 }
 
 let lineData = new Float32Array(0);
+const sideLines = new Map(); // side tag -> its line segments
+function arteryLines() {
+  if (!linesShown()) return new Float32Array(0);
+  if (!soloIds) return lineData;
+  return Float32Array.from([...sideLines].filter(([tag]) => sideShown(tag)).flatMap(([, l]) => l));
+}
 let labels = null; // { sides: [{ tag, segments: [{ name, points }], anchor }] }
 const pool = { tag: [], xm: [] };
 applyShow();
@@ -400,14 +488,16 @@ function parseLabels(doc, dims) {
 
 function setLabels(next) {
   labels = next;
-  const lines = [];
+  sideLines.clear();
   for (const side of labels?.sides ?? []) {
+    const lines = [];
     for (const { points } of side.segments) {
       for (let i = 1; i < points.length; i++) lines.push(...points[i - 1], ...points[i]);
     }
+    sideLines.set(side.tag, lines);
   }
-  lineData = new Float32Array(lines);
-  viewer.set_labels(linesShown() ? lineData : new Float32Array(0));
+  lineData = new Float32Array([...sideLines.values()].flat());
+  viewer.set_labels(arteryLines());
   labelState();
 }
 
@@ -428,7 +518,7 @@ function placeLabels() {
   let nTag = 0, nMark = 0;
   if (labels && state.labels && linesShown() && state.n) {
     const a = state.axis, k = state.k;
-    for (const side of labels.sides) {
+    for (const side of labels.sides.filter((s) => sideShown(s.tag))) {
       const p = viewer.project(...side.anchor);
       if (p.length) {
         const el = node("tag", v3, nTag++, side.tag);
@@ -521,7 +611,7 @@ function gapText(mode, name, side, s) {
 function drawGaps() {
   const out = [];
   for (const { mode, s } of gapList()) {
-    if (!gapShown(mode)) continue;
+    if (!gapShown(mode) || soloIds) continue;
     out.push(...s.mma_voxel, ...s.m1_voxel);
     const c = gapMid(s);
     for (let a = 0; a < 3; a++) for (const sign of [-1, 1]) {
@@ -572,7 +662,7 @@ function placeGaps2d() {
     if (text) n.textContent = text;
     return n;
   };
-  const near = gapList().filter(({ mode, s }) => gapShown(mode) && Math.abs(gapMid(s)[a] - state.k) * state.spacing[a] <= 3);
+  const near = gapList().filter(({ mode, s }) => gapShown(mode) && !soloIds && Math.abs(gapMid(s)[a] - state.k) * state.spacing[a] <= 3);
   const both = new Set(near.map((g) => g.mode)).size > 1;
   const nodes = [];
   for (const { mode, name, side, s } of near) {
@@ -880,7 +970,7 @@ addEventListener("keydown", (e) => {
   else if (k === "c") toggle("cap", !state.cap);
   else if (k === "m") cycleLabels();
   else if (k === "l") toggle("quad", !state.quad);
-  else if (k === "escape" || k === "backspace") clearDots();
+  else if (k === "escape" || k === "backspace") { clearDots(); if (k === "escape" && pinIds) pinLegend(null); }
   else if (k === "+" || k === "=") zoomSlice(1.5);
   else if (k === "-") zoomSlice(1 / 1.5);
   else if (k === "0") { viewer.reset_slice_view(); readout(); invalidate(); }
@@ -996,9 +1086,8 @@ async function loadLabels(scan, live = () => true) {
 // ---- tools panel: the MMA tracer and the two motor cortex finders (Rust/WASM) ----
 // One row per tool: a dot that shows / hides its result, a run button and the last result.
 
-// Motor cortex networks, oldest first; the last one is the default. Pick one in the tools panel.
-const M1_MODELS = { v5: "models/m1_unet3d_v5_f16.bin", v7: "models/m1_unet3d_v7_f16.bin", v8: "models/m1_unet3d_f16.bin" };
-let m1Model = "v8", m1Loaded = "";
+// Motor cortex & whole-brain networks, oldest first; the last shipped one is the default. Pick one in the tools panel.
+const M1_MODEL = new URL("models/m1_unet3d_f16.bin", location.href).href;
 const M1_CLASSICAL_TPL = new URL("models/m1_classical_tpl.bin", location.href).href;
 const scanName = () => state.scan?.name || $("scan").selectedOptions[0]?.textContent || "scan";
 const volumes = ([l, r, cut]) => ({
@@ -1032,10 +1121,7 @@ const TOOLS = {
   ai: {
     name: "motor cortex (network)",
     prep: async () => {
-      const want = m1Model;
-      if (m1Loaded === want && viewer.has_m1_weights()) return;
-      await fetchInto(new URL(M1_MODELS[want], location.href).href, "model file", (b) => viewer.set_m1_weights(b));
-      m1Loaded = want;
+      if (!viewer.has_m1_weights()) await fetchInto(M1_MODEL, "model file", (b) => viewer.set_m1_weights(b));
     },
     begin: () => viewer.begin_segment_m1(false),
     step: () => viewer.segment_m1_step(),
@@ -1055,10 +1141,11 @@ function resetTools() {
   mmaJson = null;
   for (const row of $("tools").querySelectorAll(".tool")) {
     row.classList.remove("done", "miss");
-    row.querySelector("output").textContent = "";
+    const out = row.querySelector("output");
+    if (out) out.textContent = ""; // the whole-brain row has none
     row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
-    for (const b of row.querySelectorAll('[data-a="ver"]')) b.title = b.title.split("\n")[0];
   }
+  toolRow("brain").hidden = true;
   for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
   $("cmp").hidden = true;
   gapSel = null;
@@ -1095,10 +1182,6 @@ async function runTool(id) {
     if (!state.labels) toggle("labels", true);
     else { applyShow(); invalidate(); }
     out.textContent = `${res.text} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
-    if (id === "ai") {
-      const b = row.querySelector(`[data-v="${m1Loaded}"]`);
-      b.title = `${b.title.split("\n")[0]}\nthis scan: ${out.textContent}`;
-    }
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
     if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
@@ -1148,16 +1231,16 @@ $("tools").addEventListener("click", (e) => {
   else if (act === "all") runAll();
   else if (act === "solo") soloM1(id);
   else if (act === "measure") measure();
-  else if (act === "ver" && !toolBusy) {
-    // pick a motor cortex network and run it; its result replaces the other network's
-    m1Model = e.target.dataset.v;
-    for (const b of e.target.parentElement.children) b.classList.toggle("on", b === e.target);
-    runTool("ai");
-  }
   else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
   else if (act === "gapvis") {
     if (!state.labels) { state.gap = true; toggle("labels", true); }
     else { state.gap = !state.gap; applyShow(); invalidate(); }
+  }
+  else if (act === "bmode") {
+    state.brainMode = e.target.dataset.v;
+    state.vis.brain = true;
+    if (!state.labels) toggle("labels", true);
+    else { applyShow(); readout(); invalidate(); }
   }
   else if (act === "vis") {
     // with labels switched off (key M), a dot switches them back on with just this row

@@ -1113,20 +1113,20 @@ def fold(layer):
     return (w * scale.view(-1, 1, 1, 1, 1)).cpu().numpy(), b.cpu().numpy()
 
 
-def export_m1bin(model: M1NetV8, out_path: str, in_ch: int, gm_ch: bool = False):
+def export_m1bin(model: M1NetV8, out_path: str, in_ch: int, gm_ch: bool = False, n_cls: int = N_CLS, dims=MASTER):
     """Write M1U3 v3 (when no v4 ops/gm_ch) or v4 (with `mhsa`/`dw5` or `gm_ch` flag encoded in `in_ch` bit)."""
     model.eval()
     has_v4_ops = any(k in ("mhsa", "dw5") for k, _, _, _ in model.ops)
-    ver = 4 if (has_v4_ops or gm_ch) else 3
+    ver = 4 if (has_v4_ops or gm_ch or n_cls != N_CLS or tuple(dims) != MASTER) else 3
     # In v4, encode `in_ch` cleanly (and if `gm_ch`, add a flags u32 right after in_ch: bit0 = gm_ch)
     n_params = 0
     with open(out_path, "wb") as fp:
         fp.write(b"M1U3")
         if ver == 3:
-            fp.write(struct.pack("<7I", 3, MASTER[0], MASTER[1], MASTER[2], N_CLS, len(model.ops), in_ch))
+            fp.write(struct.pack("<7I", 3, dims[0], dims[1], dims[2], n_cls, len(model.ops), in_ch))
         else:
             flags = 1 if gm_ch else 0
-            fp.write(struct.pack("<8I", 4, MASTER[0], MASTER[1], MASTER[2], N_CLS, len(model.ops), in_ch, flags))
+            fp.write(struct.pack("<8I", 4, dims[0], dims[1], dims[2], n_cls, len(model.ops), in_ch, flags))
         for (kind, a, b, act_code), layer in zip(model.ops, model.layers):
             fp.write(struct.pack("<4I", OPCODES[kind], a, b, act_code))
             if kind in ("conv", "dw", "dw2", "dw5", "pw"):
