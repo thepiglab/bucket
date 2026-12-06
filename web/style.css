@@ -184,6 +184,7 @@ header > * { flex: none; }
 #legend li.pin, #legend.solo li.pin { opacity: 1; color: var(--fg); }
 #legend li.pin > span { outline: 1px solid var(--fg); outline-offset: 2px; }
 #legend[hidden] { display: none; }
+#legend, #legtab, #axtab { z-index: 3; } /* above the artery dots and names drawn on the slice */
 /* many structures (whole-brain network): two columns on a panel like the tools one, so it reads over the slice
    (a see-through backing turned grey wherever it crossed the bright skull) */
 #legend.many {
@@ -335,9 +336,13 @@ body.touch { -webkit-touch-callout: none; -webkit-tap-highlight-color: transpare
 body.touch header { line-height: 38px; }
 body.touch #tools { line-height: 2.2; }
 body.touch #legend li { line-height: 1.9; }
-#legtab { position: absolute; left: 12px; bottom: 30px; color: var(--accent); line-height: 2; pointer-events: auto; }
-#axtab { position: absolute; right: 12px; bottom: 30px; color: var(--accent); line-height: 2; pointer-events: auto; }
-#axtab::before { content: "axis "; color: var(--dim); }
+/* the two buttons of the slice pane on a phone: the same chip as the folded tools panel */
+#legtab, #axtab {
+  position: absolute; bottom: 30px; padding: 0 10px; color: var(--accent); line-height: 2; pointer-events: auto;
+  background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
+}
+#legtab { left: 8px; }
+#axtab { right: 8px; min-width: 9ch; text-align: center; }
 #tools .tab { grid-column: 1 / -1; color: var(--accent); text-align: left; }
 
 @media (max-width: 900px), (max-height: 520px) {
@@ -362,7 +367,7 @@ body.touch #legend li { line-height: 1.9; }
   #axtab { display: block; }
   #stage.quad #legtab, #stage.quad #axtab { display: none; }
   #stage:not(.leg) #legend { display: none; }
-  #stage.leg #legend { bottom: 56px; max-height: calc(100% - 110px); overflow-y: auto; touch-action: pan-y; }
+  #stage.leg #legend { bottom: 62px; max-height: calc(100% - 116px); overflow-y: auto; touch-action: pan-y; }
   .help { font-size: 10px; line-height: 1.6; }
   #v2 .help { top: 50px; }
 }
