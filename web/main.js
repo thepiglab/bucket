@@ -543,6 +543,10 @@ $("legtab").addEventListener("click", () => stage.classList.toggle("leg"));
 $("legtab").addEventListener("pointerdown", (e) => e.stopPropagation());
 // phones: the header's axis buttons are scrolled out of sight, so the slice pane has its own,
 // across from the legend one; a tap steps axial -> coronal -> sagittal
+// phones: a touch anywhere outside the open tools panel folds it again
+document.addEventListener("pointerdown", (e) => {
+  if (SMALL() && !$("tools").classList.contains("shut") && !e.target.closest("#tools")) $("tools").classList.add("shut");
+}, true);
 $("axtab").addEventListener("click", () => setAxis([2, 0, 1][state.axis]));
 $("axtab").addEventListener("pointerdown", (e) => e.stopPropagation());
 
