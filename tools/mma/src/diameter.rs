@@ -73,6 +73,12 @@ pub struct SegmentDiameterEstimate {
     pub psf_sigma_mm: f64,
     /// Auto-calibrated intracranial arterial blood enhancement above brain parenchyma (HU).
     pub blood_delta_hu: f64,
+    /// Number of longitudinal curve-following cross-section stations passing the CTA gate.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub stations_fitted: Option<usize>,
+    /// Inter-station diameter spread (robust MAD/half-range in mm) across fitted stations.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub station_spread_mm: Option<f64>,
 }
 
 /// Auto-calibrated scan contrast parameters (computed once per scan in < 5 ms).
@@ -303,13 +309,14 @@ fn sample_cross_section_2d(
     p_w: [f64; 3],
     tang: [f64; 3],
     n_in: [f64; 3],
+    half_span_mm: f64,
 ) -> [f64; NR * NB] {
     let b_ax = norm3(cross3(tang, n_in));
     let mut hu2d = [0.0f64; NR * NB];
-    let n_t = 9usize;
+    let n_t = if half_span_mm <= 1.2 { 5usize } else { 9usize };
     let inv_nt = 1.0 / n_t as f64;
     for ti in 0..n_t {
-        let dt = -2.0 + 4.0 * (ti as f64) / ((n_t - 1) as f64);
+        let dt = -half_span_mm + 2.0 * half_span_mm * (ti as f64) / ((n_t - 1) as f64);
         let base_t = [
             p_w[0] + dt * tang[0],
             p_w[1] + dt * tang[1],
@@ -337,6 +344,14 @@ fn sample_cross_section_2d(
         }
     }
     hu2d
+}
+
+/// Directional voxel-spacing PSF anisotropy ratio `sigma_b / sigma_r` on the `(n_in, b_ax)` plane.
+fn aniso_psf_ratio(sp: [f64; 3], tang: [f64; 3], n_in: [f64; 3]) -> f64 {
+    let b_ax = norm3(cross3(tang, n_in));
+    let eff_r = ((n_in[0] * sp[0]).powi(2) + (n_in[1] * sp[1]).powi(2) + (n_in[2] * sp[2]).powi(2)).sqrt();
+    let eff_b = ((b_ax[0] * sp[0]).powi(2) + (b_ax[1] * sp[1]).powi(2) + (b_ax[2] * sp[2]).powi(2)).sqrt();
+    (eff_b / eff_r.max(0.1)).clamp(0.55, 2.2)
 }
 
 /// Fast separable 2D Gaussian blur with edge-clamped padding on fixed `NR × NB` grid.
@@ -570,14 +585,27 @@ struct CrossSectionFit {
     groove_width_mm: Option<f64>,
     canal_diameter_mm: Option<f64>,
     fitted_lumen_mm: f64,
+    fitted_b_mm: f64,
+    fitted_gap_mm: f64,
     peak_resid_hu: f64,
     snr: f64,
+    wall_valid: bool,
 }
 
+#[cfg(test)]
 fn invert_2d_cross_section(
     hu2d: &[f64; NR * NB],
     is_cta: bool,
     blood_delta_hu: f64,
+) -> Option<CrossSectionFit> {
+    invert_2d_cross_section_aniso(hu2d, is_cta, blood_delta_hu, 1.0)
+}
+
+fn invert_2d_cross_section_aniso(
+    hu2d: &[f64; NR * NB],
+    is_cta: bool,
+    blood_delta_hu: f64,
+    aniso_b_over_r: f64,
 ) -> Option<CrossSectionFit> {
     let canal_diameter_mm = detect_closed_canal_diameter(hu2d);
 
@@ -743,7 +771,7 @@ fn invert_2d_cross_section(
     }
 
     let sig_r_px = sig_fit / DR;
-    let sig_b_px = sig_fit / DB;
+    let sig_b_px = (sig_fit * aniso_b_over_r.clamp(0.55, 2.2)) / DB;
 
     let make_bone = |rw: &[f64; NB]| -> [f64; NR * NB] {
         let mut img = [0.0f64; NR * NB];
@@ -870,14 +898,14 @@ fn invert_2d_cross_section(
         }
 
         if is_cta && blood_delta_hu >= 100.0 {
-            let mut roi_idx = Vec::with_capacity(300);
+            let mut roi_idx = Vec::with_capacity(420);
             let mut mass = 0.0;
             let mut l0_sum = 0.0;
             for i in 0..NR {
                 let rv = r_at(i);
                 let row = i * NB;
                 for j in 0..NB {
-                    if b_at(j).abs() <= 2.0 && rv >= r_wall[j] - 0.3 && rv <= r_wall[j] + 3.2 {
+                    if b_at(j).abs() <= 2.4 && rv >= r_wall[j] - 0.3 && rv <= r_wall[j] + 3.6 {
                         let idx = row + j;
                         roi_idx.push(idx);
                         mass += resid_c[idx] * DR * DB;
@@ -889,12 +917,13 @@ fn invert_2d_cross_section(
                 let l0 = l0_sum / roi_idx.len() as f64;
                 let d0 = (2.0 * (mass.max(0.0) / blood_delta_hu / std::f64::consts::PI).sqrt())
                     .clamp(0.3, 2.5);
+                let prior_w = 0.015 * ctrl_std * ctrl_std;
                 let ([dd, bb, gg], best_l) = nelder_mead::<3>(
                     [if d_cur > 0.1 { d_cur } else { d0 }, bv_cur, gap_cur],
-                    [0.25, 0.30, 0.20],
-                    70,
+                    [0.25, 0.35, 0.20],
+                    80,
                     |[d_try, b_try, g_try]| {
-                        if !(0.0..=3.2).contains(&d_try) || b_try.abs() > 1.5 || !(-0.1..=1.5).contains(&g_try) {
+                        if !(0.0..=3.2).contains(&d_try) || b_try.abs() > 2.2 || !(-0.1..=2.0).contains(&g_try) {
                             return 1e12;
                         }
                         let vs = make_vessel_delta(&r_wall, d_try, b_try, g_try, blood_delta_hu);
@@ -904,7 +933,7 @@ fn invert_2d_cross_section(
                             let diff = vb[idx] - resid_c[idx];
                             s += diff * diff;
                         }
-                        s / roi_idx.len() as f64
+                        s / roi_idx.len() as f64 + prior_w * (b_try * b_try + 0.5 * g_try * g_try)
                     },
                 );
                 if best_l < l0 {
@@ -918,13 +947,13 @@ fn invert_2d_cross_section(
         }
     }
 
-    // Peak bone-subtracted trough residual and SNR
+    // Peak bone-subtracted trough residual and SNR (track around fitted vessel position up to |b|<=2.2mm)
     let mut peak_resid_hu = f64::NEG_INFINITY;
     for i in 0..NR {
         let rv = r_at(i);
         let row = i * NB;
         for j in 0..NB {
-            if b_at(j).abs() <= 1.6 && rv >= r_wall[j] - 0.1 && rv <= r_wall[j] + 2.6 {
+            if b_at(j).abs() <= 2.2 && rv >= r_wall[j] - 0.1 && rv <= r_wall[j] + 3.0 {
                 if resid_c[row + j] > peak_resid_hu {
                     peak_resid_hu = resid_c[row + j];
                 }
@@ -936,16 +965,58 @@ fn invert_2d_cross_section(
     }
     let snr = peak_resid_hu / ctrl_std.max(1.0);
 
-    // Curvature-detrended endocranial bony groove depth & sub-pixel FWHM width from converged r_wall(b)
-    let mut fx = Vec::with_capacity(30);
-    let mut fy = Vec::with_capacity(30);
+    // Robust curvature-detrended endocranial bony groove depth & FWHM width (outlier- & suture-proof!)
+    let mut flank_r: Vec<f32> = Vec::with_capacity(30);
     for j in 0..NB {
-        if is_flank(j) {
-            fx.push(b_at(j));
-            fy.push(r_wall[j]);
+        if is_flank(j) && r_wall[j].is_finite() {
+            flank_r.push(r_wall[j] as f32);
         }
     }
-    let q = fit_quadratic(&fx, &fy);
+    let flank_med = if !flank_r.is_empty() {
+        percentile_f32(&mut flank_r, 50.0) as f64
+    } else {
+        0.0
+    };
+    let mut fx = Vec::with_capacity(30);
+    let mut fy = Vec::with_capacity(30);
+    let mut n_fl_l = 0usize;
+    let mut n_fl_r = 0usize;
+    let mut fl_l_vals: Vec<f32> = Vec::new();
+    let mut fl_r_vals: Vec<f32> = Vec::new();
+    for j in 0..NB {
+        if is_flank(j) && r_wall[j].is_finite() && (r_wall[j] - flank_med).abs() <= 1.5 {
+            let bv = b_at(j);
+            fx.push(bv);
+            fy.push(r_wall[j]);
+            if bv < 0.0 {
+                n_fl_l += 1;
+                fl_l_vals.push(r_wall[j] as f32);
+            } else {
+                n_fl_r += 1;
+                fl_r_vals.push(r_wall[j] as f32);
+            }
+        }
+    }
+    let mut q = if n_fl_l >= 3 && n_fl_r >= 3 {
+        fit_quadratic(&fx, &fy)
+    } else {
+        [flank_med, 0.0, 0.0]
+    };
+    // Human adult cranial vault radius R >= 45 mm -> |c2| <= 0.04 mm^-1; fall back to linear flank chord if violated
+    if q[2].abs() > 0.04 && !fl_l_vals.is_empty() && !fl_r_vals.is_empty() {
+        let yl = percentile_f32(&mut fl_l_vals, 50.0) as f64;
+        let yr = percentile_f32(&mut fl_r_vals, 50.0) as f64;
+        q = [0.5 * (yl + yr), (yr - yl) / 7.3, 0.0];
+    }
+
+    // Check inner-table wall continuity across the central trough (rejects broken skull / suture gaps!)
+    let mut max_step = 0.0f64;
+    for j in 1..NB {
+        if b_at(j).abs() <= 3.0 {
+            max_step = max_step.max((r_wall[j] - r_wall[j - 1]).abs());
+        }
+    }
+
     let mut g_prof = [0.0f64; NB];
     let mut g_depth = f64::NEG_INFINITY;
     let mut g_idx = NB / 2;
@@ -953,7 +1024,7 @@ fn invert_2d_cross_section(
         let bv = b_at(j);
         let r_vault = q[0] + q[1] * bv + q[2] * bv * bv;
         g_prof[j] = r_vault - r_wall[j];
-        if bv.abs() <= 1.5 && g_prof[j] > g_depth {
+        if bv.abs() <= 1.8 && g_prof[j] > g_depth {
             g_depth = g_prof[j];
             g_idx = j;
         }
@@ -961,7 +1032,9 @@ fn invert_2d_cross_section(
     if !g_depth.is_finite() {
         g_depth = 0.0;
     }
-    let groove_width_mm = if g_depth > 0.08 {
+    // Physically valid endocranial groove depth is <= 3.0 mm and smooth (no >1.4 mm/step skull cliff)
+    let wall_valid = n_fl_l >= 2 && n_fl_r >= 2 && max_step <= 1.4 && g_depth <= 3.0 && g_depth >= -2.5;
+    let groove_width_mm = if wall_valid && g_depth > 0.08 {
         let half = 0.5 * g_depth;
         let mut jl = g_idx;
         while jl > 0 && g_prof[jl] >= half {
@@ -982,19 +1055,22 @@ fn invert_2d_cross_section(
             b_at(g_idx)
         };
         let w = (br - bl).max(0.0);
-        if w > 0.1 { Some(w) } else { None }
+        if (0.15..=5.5).contains(&w) { Some(w) } else { None }
     } else {
         None
     };
 
     Some(CrossSectionFit {
         psf_sigma_mm: sig_fit,
-        groove_depth_mm: g_depth.max(0.0),
+        groove_depth_mm: if wall_valid { g_depth.max(0.0) } else { 0.0 },
         groove_width_mm,
         canal_diameter_mm,
         fitted_lumen_mm: d_cur,
+        fitted_b_mm: bv_cur,
+        fitted_gap_mm: gap_cur,
         peak_resid_hu,
         snr,
+        wall_valid,
     })
 }
 
@@ -1113,36 +1189,165 @@ fn measure_foramen_spinosum_canal(
     best_d
 }
 
+/// Walk along `seg.points` in exact physical RAS+ mm arc length from `p_w` to generate
+/// curve-following stations `(pos_w, tang_local, n_in_local)` at the requested arc offsets.
+fn sample_stations_along_segment(
+    seg: &SegmentJson,
+    p_w: [f64; 3],
+    inward_target_w: [f64; 3],
+    aff: &Mat4,
+    offsets_mm: &[f64],
+) -> Vec<([f64; 3], [f64; 3], [f64; 3])> {
+    let pts_w: Vec<[f64; 3]> = seg.points.iter().map(|&p| mat4_mul_pt(aff, p)).collect();
+    if pts_w.len() < 2 {
+        return Vec::new();
+    }
+    let mut cum = vec![0.0f64; pts_w.len()];
+    for i in 1..pts_w.len() {
+        let d = ((pts_w[i][0] - pts_w[i - 1][0]).powi(2)
+            + (pts_w[i][1] - pts_w[i - 1][1]).powi(2)
+            + (pts_w[i][2] - pts_w[i - 1][2]).powi(2))
+        .sqrt();
+        cum[i] = cum[i - 1] + d;
+    }
+    let total_len = *cum.last().unwrap_or(&0.0);
+    if total_len < 1e-3 {
+        let (t, n) = local_frame_on_segment(seg, p_w, inward_target_w, aff);
+        return vec![(p_w, t, n)];
+    }
+
+    // Closest continuous projection of p_w onto polyline seg -> arc position s0
+    let mut best_s = 0.0f64;
+    let mut best_d2 = f64::INFINITY;
+    for i in 0..(pts_w.len() - 1) {
+        let a = pts_w[i];
+        let b = pts_w[i + 1];
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let ab2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let t = if ab2 > 1e-12 {
+            (((p_w[0] - a[0]) * ab[0] + (p_w[1] - a[1]) * ab[1] + (p_w[2] - a[2]) * ab[2]) / ab2)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+        let d2 = (q[0] - p_w[0]).powi(2) + (q[1] - p_w[1]).powi(2) + (q[2] - p_w[2]).powi(2);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_s = cum[i] + t * (cum[i + 1] - cum[i]);
+        }
+    }
+
+    let eval_at_s = |s_raw: f64| -> ([f64; 3], [f64; 3]) {
+        let s = s_raw.clamp(0.0, total_len);
+        let idx = cum.partition_point(|&v| v < s).saturating_sub(1).min(pts_w.len() - 2);
+        let seg_len = (cum[idx + 1] - cum[idx]).max(1e-9);
+        let f = ((s - cum[idx]) / seg_len).clamp(0.0, 1.0);
+        let pos = [
+            pts_w[idx][0] + f * (pts_w[idx + 1][0] - pts_w[idx][0]),
+            pts_w[idx][1] + f * (pts_w[idx + 1][1] - pts_w[idx][1]),
+            pts_w[idx][2] + f * (pts_w[idx + 1][2] - pts_w[idx][2]),
+        ];
+        // Local tangent over +-1.2 mm along the polyline
+        let sa = (s - 1.2).max(0.0);
+        let sb = (s + 1.2).min(total_len);
+        let pt_of = |sv: f64| -> [f64; 3] {
+            let k = cum.partition_point(|&v| v < sv).saturating_sub(1).min(pts_w.len() - 2);
+            let sl = (cum[k + 1] - cum[k]).max(1e-9);
+            let fk = ((sv - cum[k]) / sl).clamp(0.0, 1.0);
+            [
+                pts_w[k][0] + fk * (pts_w[k + 1][0] - pts_w[k][0]),
+                pts_w[k][1] + fk * (pts_w[k + 1][1] - pts_w[k][1]),
+                pts_w[k][2] + fk * (pts_w[k + 1][2] - pts_w[k][2]),
+            ]
+        };
+        let pa = pt_of(sa);
+        let pb = pt_of(sb);
+        let tang = norm3([pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]);
+        (pos, tang)
+    };
+
+    let mut stations = Vec::with_capacity(offsets_mm.len());
+    let mut prev_s: Option<f64> = None;
+    for &off in offsets_mm {
+        let s = (best_s + off).clamp(0.0, total_len);
+        if let Some(ps) = prev_s {
+            if (s - ps).abs() < 0.6 {
+                continue;
+            }
+        }
+        prev_s = Some(s);
+        let (pos, tang) = eval_at_s(s);
+        let raw_in = [
+            inward_target_w[0] - pos[0],
+            inward_target_w[1] - pos[1],
+            inward_target_w[2] - pos[2],
+        ];
+        let proj = dot3(raw_in, tang);
+        let n_in = norm3([
+            raw_in[0] - proj * tang[0],
+            raw_in[1] - proj * tang[1],
+            raw_in[2] - proj * tang[2],
+        ]);
+        stations.push((pos, tang, n_in));
+    }
+    stations
+}
+
 /// Measure arterial lumen diameter + endocranial bony groove morphometry at the closest
-/// MMA-to-M1 segment on one hemisphere.
+/// MMA-to-M1 segment on one hemisphere using a curve-following 5-station anisotropic-PSF profile.
 pub fn estimate_closest_segment_diameter(
     vol: &impl VolumeGrid,
     cal: &ScanContrastCal,
     segments: &[SegmentJson],
     side_res: &SideDistanceResult,
 ) -> Option<SegmentDiameterEstimate> {
-    let aff = vol.affine();
-    let ainv = mat4_inv_affine(&aff).ok()?;
-    let seg = segments
-        .iter()
-        .find(|s| s.name == side_res.segment_name && s.points.len() >= 2)?;
+    estimate_segment_point_diameter(
+        vol,
+        cal,
+        segments,
+        &side_res.segment_name,
+        side_res.mma_world_mm,
+        side_res.m1_world_mm,
+    )
+}
 
-    let (tang, n_in) = local_frame_on_segment(seg, side_res.mma_world_mm, side_res.m1_world_mm, &aff);
-    let hu2d = sample_cross_section_2d(vol, &ainv, side_res.mma_world_mm, tang, n_in);
-    let fit = invert_2d_cross_section(&hu2d, cal.is_cta, cal.blood_delta_hu)?;
+/// Precomputed per-hemisphere Murray trunk calibration shared across all Top-K ranked targets
+/// on the same hemisphere (avoids redundant 2D PSF trunk & foramen spinosum inversions).
+#[derive(Clone, Copy, Debug)]
+pub struct HemisphereTrunkCal {
+    pub root_ds: f64,
+    pub d_trunk_used: f64,
+    pub trunk_from_cta: bool,
+    pub trunk_from_foramen: bool,
+}
 
-    // Murray's law hemodynamic scaling across the connected tree
+/// Calibrate a hemisphere's proximal MMA trunk diameter ONCE (from proximal CTA lumen or
+/// foramen spinosum bony canal, falling back to adult anatomical prior 1.50 mm).
+pub fn calibrate_hemisphere_trunk(
+    vol: &impl VolumeGrid,
+    cal: &ScanContrastCal,
+    segments: &[SegmentJson],
+) -> HemisphereTrunkCal {
     const MURRAY_EXP: f64 = 2.7;
     const ADULT_TRUNK_PRIOR_MM: f64 = 1.50;
+    let aff = vol.affine();
+    let sp = vol.spacing();
     let root_ds = segments
         .iter()
         .map(|s| s.downstream_mm.unwrap_or(s.length_mm))
         .fold(0.0f64, f64::max)
         .max(10.0);
-    let seg_ds = seg.downstream_mm.unwrap_or(seg.length_mm).max(5.0);
-    let ds_ratio = (seg_ds / root_ds).clamp(0.005, 1.0);
 
-    // Calibrate patient's own proximal trunk diameter if measurable!
+    let Ok(ainv) = mat4_inv_affine(&aff) else {
+        return HemisphereTrunkCal {
+            root_ds,
+            d_trunk_used: ADULT_TRUNK_PRIOR_MM,
+            trunk_from_cta: false,
+            trunk_from_foramen: false,
+        };
+    };
+
     let mut trunk_cal_mm: Option<f64> = None;
     let mut trunk_from_cta = false;
     let mut trunk_from_foramen = false;
@@ -1161,9 +1366,14 @@ pub fn estimate_closest_segment_diameter(
         for ms in major_segs.into_iter().take(3) {
             let mid_pt = mat4_mul_pt(&aff, ms.points[ms.points.len() / 2]);
             let (mt, mn) = local_frame_on_segment(ms, mid_pt, cal.ic_center_w, &aff);
-            let mhu = sample_cross_section_2d(vol, &ainv, mid_pt, mt, mn);
-            if let Some(mf) = invert_2d_cross_section(&mhu, true, cal.blood_delta_hu) {
-                if mf.snr >= 2.8 && mf.peak_resid_hu >= 55.0 && (0.45..=2.8).contains(&mf.fitted_lumen_mm) {
+            let mhu = sample_cross_section_2d(vol, &ainv, mid_pt, mt, mn, 1.5);
+            let maniso = aniso_psf_ratio(sp, mt, mn);
+            if let Some(mf) = invert_2d_cross_section_aniso(&mhu, true, cal.blood_delta_hu, maniso) {
+                if mf.wall_valid
+                    && mf.snr >= 2.8
+                    && mf.peak_resid_hu >= 55.0
+                    && (0.45..=2.8).contains(&mf.fitted_lumen_mm)
+                {
                     let ms_ds = ms.downstream_mm.unwrap_or(ms.length_mm).max(10.0);
                     let scale_to_root = (root_ds / ms_ds).clamp(1.0, 8.0).powf(1.0 / MURRAY_EXP);
                     let root_est = (mf.fitted_lumen_mm * scale_to_root).clamp(1.0, 2.8);
@@ -1179,35 +1389,198 @@ pub fn estimate_closest_segment_diameter(
 
     if trunk_cal_mm.is_none() {
         if let Some(d_foramen) = measure_foramen_spinosum_canal(vol, &ainv, &aff, segments) {
-            // Adult MMA occupies ~68% of the foramen spinosum bony lumen diameter
             trunk_cal_mm = Some((0.68 * d_foramen).clamp(1.0, 2.6));
             trunk_from_foramen = true;
         }
     }
 
-    let d_trunk_used = trunk_cal_mm.unwrap_or(ADULT_TRUNK_PRIOR_MM);
+    HemisphereTrunkCal {
+        root_ds,
+        d_trunk_used: trunk_cal_mm.unwrap_or(ADULT_TRUNK_PRIOR_MM),
+        trunk_from_cta,
+        trunk_from_foramen,
+    }
+}
+
+/// Measure arterial lumen diameter + endocranial bony groove morphometry at an arbitrary
+/// target point `mma_world_mm` on `segment_name` (inward normal oriented toward `inward_world_mm`),
+/// reusing the full curve-following 5-station anisotropic-PSF + Murray calibration engine.
+pub fn estimate_segment_point_diameter(
+    vol: &impl VolumeGrid,
+    cal: &ScanContrastCal,
+    segments: &[SegmentJson],
+    segment_name: &str,
+    mma_world_mm: [f64; 3],
+    inward_world_mm: [f64; 3],
+) -> Option<SegmentDiameterEstimate> {
+    let trunk_cal = calibrate_hemisphere_trunk(vol, cal, segments);
+    estimate_segment_point_diameter_cached(
+        vol,
+        cal,
+        &trunk_cal,
+        segments,
+        segment_name,
+        mma_world_mm,
+        inward_world_mm,
+    )
+}
+
+/// Fast multi-target diameter measurement reusing a precomputed `HemisphereTrunkCal`
+/// (zero redundant trunk/foramen PSF inversions across Top-K ranked targets!).
+pub fn estimate_segment_point_diameter_cached(
+    vol: &impl VolumeGrid,
+    cal: &ScanContrastCal,
+    trunk_cal: &HemisphereTrunkCal,
+    segments: &[SegmentJson],
+    segment_name: &str,
+    mma_world_mm: [f64; 3],
+    inward_world_mm: [f64; 3],
+) -> Option<SegmentDiameterEstimate> {
+    let aff = vol.affine();
+    let ainv = mat4_inv_affine(&aff).ok()?;
+    let sp = vol.spacing();
+    let seg = segments
+        .iter()
+        .find(|s| s.name == segment_name && s.points.len() >= 2)?;
+
+    // Sample 5 curve-following stations across +-3.0 mm centered at target point
+    let stations = sample_stations_along_segment(
+        seg,
+        mma_world_mm,
+        inward_world_mm,
+        &aff,
+        &[-3.0, -1.5, 0.0, 1.5, 3.0],
+    );
+    let mut all_fits: Vec<CrossSectionFit> = Vec::with_capacity(stations.len());
+    for &(pos, tang, n_in) in &stations {
+        let hu2d = sample_cross_section_2d(vol, &ainv, pos, tang, n_in, 1.0);
+        let aniso = aniso_psf_ratio(sp, tang, n_in);
+        if let Some(f) = invert_2d_cross_section_aniso(&hu2d, cal.is_cta, cal.blood_delta_hu, aniso) {
+            all_fits.push(f);
+        }
+    }
+    if all_fits.is_empty() {
+        return None;
+    }
+
+    // Prefer stations with clean inner-table skull walls (rejects cranial sutures & wall cliffs)
+    let valid_fits: Vec<&CrossSectionFit> = all_fits.iter().filter(|f| f.wall_valid).collect();
+    let use_fits: Vec<&CrossSectionFit> = if !valid_fits.is_empty() {
+        valid_fits
+    } else {
+        all_fits.iter().collect()
+    };
+
+    let mut sigs: Vec<f32> = use_fits.iter().map(|f| f.psf_sigma_mm as f32).collect();
+    let med_psf = percentile_f32(&mut sigs, 50.0) as f64;
+    let mut gws: Vec<f32> = use_fits.iter().filter_map(|f| f.groove_width_mm.map(|w| w as f32)).collect();
+    let med_groove_w = if !gws.is_empty() {
+        Some(percentile_f32(&mut gws, 50.0) as f64)
+    } else {
+        None
+    };
+    let mut gds: Vec<f32> = use_fits.iter().filter(|f| f.wall_valid).map(|f| f.groove_depth_mm as f32).collect();
+    let med_groove_d = if !gds.is_empty() {
+        percentile_f32(&mut gds, 50.0) as f64
+    } else {
+        0.0
+    };
+    let mut cans: Vec<f32> = all_fits.iter().filter_map(|f| f.canal_diameter_mm.map(|d| d as f32)).collect();
+    let med_canal = if !cans.is_empty() {
+        Some(percentile_f32(&mut cans, 50.0) as f64)
+    } else {
+        None
+    };
+
+    // Murray's law hemodynamic scaling across the connected tree (reusing cached hemisphere trunk cal!)
+    const MURRAY_EXP: f64 = 2.7;
+    let seg_ds = seg.downstream_mm.unwrap_or(seg.length_mm).max(5.0);
+    let ds_ratio = (seg_ds / trunk_cal.root_ds).clamp(0.005, 1.0);
+    let d_trunk_used = trunk_cal.d_trunk_used;
+    let trunk_from_cta = trunk_cal.trunk_from_cta;
+    let trunk_from_foramen = trunk_cal.trunk_from_foramen;
     let mut murray_d = (d_trunk_used * ds_ratio.powf(1.0 / MURRAY_EXP)).clamp(0.30, d_trunk_used);
-    if let Some(gw) = fit.groove_width_mm {
+    if let Some(gw) = med_groove_w {
         // Physically, the artery lumen cannot exceed the bony groove housing it
         murray_d = murray_d.min(gw.max(0.40));
     }
 
-    // Direct CTA lumen passes strict SNR + peak enhancement + physiological sanity gate
-    let direct_cta_ok = cal.is_cta
-        && fit.snr >= 2.5
-        && fit.peak_resid_hu >= 45.0
-        && (0.35..=2.8).contains(&fit.fitted_lumen_mm);
-    let direct_cta_lumen_mm = direct_cta_ok.then_some(round_dec(fit.fitted_lumen_mm, 100.0));
+    // Aggregate CTA-passing stations along the curve-following profile!
+    // Multi-station persistence along the segment filters out perpendicular crossing cortical veins/lacunae.
+    let cta_pass: Vec<&CrossSectionFit> = use_fits
+        .iter()
+        .copied()
+        .filter(|f| {
+            cal.is_cta
+                && f.wall_valid
+                && f.snr >= 2.5
+                && f.peak_resid_hu >= 45.0
+                && (0.35..=2.8).contains(&f.fitted_lumen_mm)
+        })
+        .collect();
+
+    let (direct_cta_lumen_mm, cta_spread_mm, rep_snr, rep_peak, n_pass) = if cta_pass.len() >= 2 {
+        let mut ds: Vec<f32> = cta_pass.iter().map(|f| f.fitted_lumen_mm as f32).collect();
+        let med_d = percentile_f32(&mut ds, 50.0) as f64;
+        let mut abs_devs: Vec<f32> = cta_pass
+            .iter()
+            .map(|f| (f.fitted_lumen_mm - med_d).abs() as f32)
+            .collect();
+        let mad = (percentile_f32(&mut abs_devs, 50.0) as f64) * 1.4826;
+        let mut snrs: Vec<f32> = cta_pass.iter().map(|f| f.snr as f32).collect();
+        let mut peaks: Vec<f32> = cta_pass.iter().map(|f| f.peak_resid_hu as f32).collect();
+        (
+            Some(round_dec(med_d, 100.0)),
+            Some(round_dec(mad, 100.0)),
+            percentile_f32(&mut snrs, 50.0) as f64,
+            percentile_f32(&mut peaks, 50.0) as f64,
+            cta_pass.len(),
+        )
+    } else if cta_pass.len() == 1 {
+        let f = cta_pass[0];
+        // Strict single-station gate: accept only if centered on groove & physiologically consistent (rejects crossing veins)
+        let short_seg = use_fits.len() <= 2;
+        let centered_strong = f.snr >= 3.6
+            && f.peak_resid_hu >= 65.0
+            && f.fitted_b_mm.abs() <= 1.2
+            && f.fitted_gap_mm <= 0.8
+            && f.fitted_lumen_mm <= (murray_d * 2.3 + 0.45).min(2.4);
+        if short_seg || centered_strong {
+            (Some(round_dec(f.fitted_lumen_mm, 100.0)), None, f.snr, f.peak_resid_hu, 1)
+        } else {
+            let mut snrs: Vec<f32> = use_fits.iter().map(|x| x.snr as f32).collect();
+            let mut peaks: Vec<f32> = use_fits.iter().map(|x| x.peak_resid_hu as f32).collect();
+            (
+                None,
+                None,
+                percentile_f32(&mut snrs, 50.0) as f64,
+                percentile_f32(&mut peaks, 50.0) as f64,
+                0,
+            )
+        }
+    } else {
+        let mut snrs: Vec<f32> = use_fits.iter().map(|x| x.snr as f32).collect();
+        let mut peaks: Vec<f32> = use_fits.iter().map(|x| x.peak_resid_hu as f32).collect();
+        (
+            None,
+            None,
+            percentile_f32(&mut snrs, 50.0) as f64,
+            percentile_f32(&mut peaks, 50.0) as f64,
+            0,
+        )
+    };
 
     let (estimated, uncertainty, method, confidence) = if let Some(d_dir) = direct_cta_lumen_mm {
-        let high = fit.snr >= 3.5 && fit.peak_resid_hu >= 75.0;
+        let spread = cta_spread_mm.unwrap_or(0.22);
+        let high = n_pass >= 2 && rep_snr >= 3.2 && rep_peak >= 65.0 && spread <= 0.35;
+        let unc = round_dec(spread.max(if high { 0.12 } else { 0.20 }).min(0.40), 100.0);
         (
             d_dir,
-            if high { 0.15 } else { 0.25 },
+            unc,
             "cta_lumen_2d_psf",
             if high { "high" } else { "medium" },
         )
-    } else if let Some(d_can) = fit.canal_diameter_mm {
+    } else if let Some(d_can) = med_canal {
         (
             round_dec((0.68 * d_can).clamp(0.35, 2.5), 100.0),
             0.25,
@@ -1240,14 +1613,16 @@ pub fn estimate_closest_segment_diameter(
         direct_cta_lumen_mm,
         murray_lumen_mm: Some(round_dec(murray_d, 100.0)),
         trunk_diameter_mm: Some(round_dec(d_trunk_used, 100.0)),
-        groove_width_mm: fit.groove_width_mm.map(|w| round_dec(w, 100.0)),
-        groove_depth_mm: Some(round_dec(fit.groove_depth_mm, 100.0)),
-        canal_diameter_mm: fit.canal_diameter_mm.map(|d| round_dec(d, 100.0)),
+        groove_width_mm: med_groove_w.map(|w| round_dec(w, 100.0)),
+        groove_depth_mm: Some(round_dec(med_groove_d, 100.0)),
+        canal_diameter_mm: med_canal.map(|d| round_dec(d, 100.0)),
         is_cta: cal.is_cta,
-        peak_resid_hu: round_dec(fit.peak_resid_hu, 10.0),
-        cta_snr: round_dec(fit.snr, 10.0),
-        psf_sigma_mm: round_dec(fit.psf_sigma_mm, 100.0),
+        peak_resid_hu: round_dec(rep_peak, 10.0),
+        cta_snr: round_dec(rep_snr, 10.0),
+        psf_sigma_mm: round_dec(med_psf, 100.0),
         blood_delta_hu: round_dec(cal.blood_delta_hu, 10.0),
+        stations_fitted: if cal.is_cta { Some(n_pass) } else { None },
+        station_spread_mm: cta_spread_mm,
     })
 }
 
@@ -1336,5 +1711,61 @@ mod tests {
                 fit.groove_width_mm
             );
         }
+    }
+
+    #[test]
+    fn phantom_anisotropic_psf_and_offgroove_lumen() {
+        let i_bone = 1200.0;
+        let i_brain = 35.0;
+        let i_blood = 340.0;
+        let delta_blood = i_blood - i_brain;
+        let sig_r = 0.36;
+        let aniso = 1.8;
+        let sig_b = sig_r * aniso;
+
+        // Vessel offset 1.4 mm laterally from groove center under 1.8x anisotropic PSF
+        let d_true = 1.10;
+        let b_true = 1.40;
+        let mut rw = [0.0f64; NB];
+        for j in 0..NB {
+            let bv = b_at(j);
+            rw[j] = -0.6 * (-0.5 * (bv / 1.2).powi(2)).exp() - 0.006 * bv * bv;
+        }
+        let mut sharp = [0.0f64; NR * NB];
+        let rad = 0.5 * d_true;
+        let jc = ((b_true - B0) / DB).round() as usize;
+        let rc = rw[jc] + rad + 0.25;
+        for i in 0..NR {
+            let rv = r_at(i);
+            for j in 0..NB {
+                let bv = b_at(j);
+                let mut val = if rv <= rw[j] { i_bone } else { i_brain };
+                let mut hit = 0usize;
+                for sr in 0..8 {
+                    let r_s = rv + ((sr as f64 + 0.5) / 8.0 - 0.5) * DR;
+                    for sb in 0..8 {
+                        let b_s = bv + ((sb as f64 + 0.5) / 8.0 - 0.5) * DB;
+                        if (r_s - rc).powi(2) + (b_s - b_true).powi(2) <= rad * rad {
+                            hit += 1;
+                        }
+                    }
+                }
+                if hit > 0 {
+                    let f = hit as f64 / 64.0;
+                    val = val * (1.0 - f) + i_blood * f;
+                }
+                sharp[i * NB + j] = val;
+            }
+        }
+        let blur = blur2d_edge(&sharp, sig_r / DR, sig_b / DB);
+        let fit = invert_2d_cross_section_aniso(&blur, true, delta_blood, aniso).expect("aniso fit");
+        assert!(fit.wall_valid, "expected valid skull wall");
+        let err = (fit.fitted_lumen_mm - d_true).abs();
+        assert!(
+            err < 0.14,
+            "aniso off-groove d_true={d_true:.2}mm -> fitted={:.2}mm (err={err:.3}mm, b={:.2})",
+            fit.fitted_lumen_mm,
+            fit.fitted_b_mm
+        );
     }
 }

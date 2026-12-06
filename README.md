@@ -6,6 +6,8 @@ on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS she
 
 **Try it: <https://thepiglab.github.io/bucket/>**
 
+**Training code for the networks: [thepiglab/pigment](https://github.com/thepiglab/pigment)**
+
 ![orbit with slice scrubbing, whole-brain labels on](docs/demo.webp)
 
 ## Quick start
@@ -98,7 +100,7 @@ Window / level by touch is the `window` list in the header.
 
 Right-click places a yellow dot; a dashed line then follows the cursor with the distance so far, and a
 second right-click sets it. Dots sit on the slice they were placed on, so a measurement can span slices
-or planes, and it shows in every view. `esc` clears them. The `mma ↔ m1` row of the tools panel finds
+or planes, and it shows in every view. `esc` clears them. The `routes` page of the tools panel finds
 the closest approach of the traced artery to the motor cortex ([below](#measuring-the-artery-to-the-motor-cortex)).
 
 ## Controls
@@ -137,8 +139,12 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | `show` `all` / `eloquent` under the whole brain row | every structure the network found, or only the ones surgery steers around |
 | | `model` `33` / `101` under the whole brain row | which network labels the brain; a click on the other one runs it |
 | legend | hover / click | draw only that label / keep it drawn: more clicks add labels, a click on a kept one drops it, esc drops all |
-| | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
-| | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
+| | `segment` / `routes` at the top | the panel's two pages: run the tools, or see where the artery comes nearest the motor cortex. On `routes` only the artery and the motor cortex are drawn |
+| routes page | `measure` | the artery branches nearest the motor cortex: runs what is missing, then goes to the tightest spot |
+| | `to` `whole brain` / `classical` | which motor cortex result to measure to |
+| | `nearest` `1` `3` `5` `10` | how many branches to list per side |
+| | click a row | go to that spot and draw only it, with the way along the artery to it; more clicks add rows, a click on a picked one drops it, none picked shows all |
+| | hover a row | preview the way to that spot |
 | | drop file | open `.nii` / `.nii.gz` |
 
 ## How it works
@@ -538,18 +544,27 @@ What it cannot do, and where it fails:
 
 ### Measuring the artery to the motor cortex
 
-With a trace and a motor cortex result on screen, the `mma ↔ m1` row of the tools panel gives the
-shortest distance between the two on each side, one line per motor cortex method. `measure` runs
-whatever is missing (the trace, then the network) and moves the slice to the tightest spot; click any
-number to go to that one. The spot is drawn in gold: a line across the gap inside a reticle in the 3D
-view, a ring with the distance on the slice. The status line adds the artery branch and how much of the
-artery runs within 5 and 10 mm of the cortex.
+With a trace and a motor cortex result on screen, the `routes` page of the tools panel lists, for each
+side, the branches of the artery that come nearest the motor cortex, nearest first (`nearest` sets how
+many: 1, 3, 5 or 10). Listed spots sit on different branches and at least 4 mm apart, so they are real
+alternatives and not neighbours on one twig. Each row gives, in mm, the gap to the cortex, the width of
+the artery there (Ø) and the length of the way along the artery from the pterion to that spot. On this
+page the other brain structures are put away: only the artery and the motor cortex are drawn.
+
+`measure` runs whatever is missing (the trace, then the network) and goes to the tightest spot. Click a
+row to go to that one: the slice moves there and only that spot is drawn, in gold, with the way along
+the artery to it from where the artery enters the skull (the foramen spinosum when the trunk was
+traced, else the pterion; a small cross marks the pterion). Click more rows to add them, a picked row
+again to drop it; with none picked every listed spot shows as a line across its gap, the nearest of each
+side inside a reticle. Hover a row for the branch name, the number of branchings on the way, the sharpest
+turn and the narrowest width, and for how much of the artery runs within 5 and 10 mm of the cortex.
 
 | | |
 |---|---|
 | what is measured | shortest straight line, in mm, from the traced artery centreline to any voxel of the motor cortex mask of the same side |
 | how | cortex surface voxels in a bounding-volume tree, exact point-to-segment distance per artery piece (`tools/mma/src/distance.rs`); checked against brute force in a unit test |
-| time | about 20 ms per method in the browser (0188 CTA, 512 × 512 × 451) |
+| the way there | the traced branches joined into a graph, shortest path from the entry to each spot (`tools/mma/src/routing.rs`) |
+| time | 0.2 s for the nearest branch of each side, 0.6 s for five and 1 s for ten in the browser (0188 CTA, 512 × 512 × 451); most of it is the width estimate at each spot |
 | scans on disk | `cd tools/mma && cargo run --release --bin mma-m1-dist -- --scan <scan>.nii.gz --m1-weights ../../web/models/m1_unet3d_f16.bin --out dist.json` |
 
 On the four demo scans the distances are 0.2 to 2.2 mm, about the size of a voxel and of the motor cortex

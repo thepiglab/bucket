@@ -238,7 +238,7 @@ function placeCross() {
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", model: "101", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", model: "101", panel: "segment", gapMode: "ai", topK: 3, scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
   level: 40, width: 80,
   load: 0,
 };
@@ -367,8 +367,10 @@ const lut = new Uint8Array(1024);
     if (typeof row.alpha === "number") lut[4 * row.id + 3] = Math.max(0, Math.min(255, row.alpha));
   }
 }
-// Closest approach of the artery to the motor cortex: one report per motor cortex method.
-let gaps = {}, gapSel = null;
+// Where the artery comes closest to the motor cortex: per side the nearest branches, ranked,
+// each with the way along the artery to it. Measured to one motor cortex result (gaps.mode).
+// gapSel: the picked spots (a kept set, like the legend's), null = all; gapHover: the row under the mouse.
+let gaps = null, gapSel = null, gapHover = null; // entries: { side, rank }
 const GAP_MODES = [["ai", "whole brain"], ["cl", "classical"]];
 const GAP_SIDES = [["left", "L"], ["right", "R"]];
 const gapMid = (s) => s.mma_voxel.map((v, i) => 0.5 * (v + s.m1_voxel[i]));
@@ -378,8 +380,14 @@ let soloIds = null, hoverIds = null, pinIds = null;
 const soloMma = () => !soloIds || soloIds.some((id) => id <= 2 || id === 5 || id === 6);
 // an artery side ("L" / "R") stays drawn when its ids (1 / 5 or 2 / 6) are in the solo set
 const sideShown = (tag) => !soloIds || soloIds.some((id) => (id === 1 || id === 5 ? "L" : id === 2 || id === 6 ? "R" : "") === tag.slice(-1));
-const gapShown = (mode) => state.labels && state.gap && state.vis.mma && state.vis[mode];
-const gapList = () => GAP_MODES.flatMap(([mode, name]) => GAP_SIDES.filter(([side]) => gaps[mode]?.[side]).map(([side, tag]) => ({ mode, name, side, tag, s: gaps[mode][side] })));
+const gapShown = () => !!gaps && state.labels && state.gap && state.vis.mma && state.vis[gaps.mode];
+const gapList = () => (gaps ? GAP_SIDES.flatMap(([side, tag]) => gaps[side].map((s) => ({ side, tag, s }))) : []);
+const gapIs = (g, side, s) => !!g && g.side === side && g.rank === s.rank;
+const gapPicked = (side, s) => !!gapSel?.some((g) => gapIs(g, side, s));
+// drawn in full (reticle and the way to it): the picked spots and the hovered one; with none, the nearest per side
+const gapFocus = () => !!(gapSel || gapHover);
+const gapOn = (side, s) => gapPicked(side, s) || gapIs(gapHover, side, s);
+const gapName = () => GAP_MODES.find(([m]) => m === gaps?.mode)?.[1] ?? "";
 // Which results are drawn. Each tool owns label ids: the MMA tracer 1, 2 (and the stored
 // groove maps 5, 6), the network motor cortex 3, 4, the classical one 7, 8; 9, 10 are voxels
 // both motor cortex methods marked; 11..38 are the whole-brain structures of the 33-class
@@ -397,7 +405,8 @@ const wraps = (id) => !!table.get(id)?.wrap;
 const isBrain = (id) => id >= 11 && id <= 134;
 const eloquent = (id) => ELOQUENT_IDS.has(id) || !!table.get(id)?.eloquent;
 const owners = (id) => (id <= 2 || id === 5 || id === 6 ? ["mma"] : id <= 4 ? ["ai"] : id <= 8 ? ["cl"] : id <= 10 ? ["ai", "cl"] : id <= 134 ? ["ai"] : null);
-const shown = (id) => (owners(id)?.some((t) => state.vis[t]) ?? true) && (!isBrain(id) || state.brainMode === "all" || eloquent(id));
+// The routes page is about the artery and the motor cortex only: the other structures are put away.
+const shown = (id) => (owners(id)?.some((t) => state.vis[t]) ?? true) && (!isBrain(id) || (state.panel !== "routes" && (state.brainMode === "all" || eloquent(id))));
 const linesShown = () => state.vis.mma && soloMma();
 function applyShow() {
   const masked = lut.slice();
@@ -678,36 +687,41 @@ function placeLabels() {
   placeCross();
 }
 
-// ---- closest approach of the MMA to the motor cortex ----
-// The Rust core returns, per motor cortex method and side, the shortest distance in mm
-// between the traced artery and the cortex mask, with the two points it runs between.
-// Drawn in gold: a line across the gap and a reticle around it (3D), a ring on the slice.
+// ---- where the MMA comes closest to the motor cortex, and the way there ----
+// The Rust core returns, per side, the branches of the traced artery that come closest to the
+// motor cortex mask (nearest first, spots at least 4 mm apart): the gap in mm, the two points
+// it runs between, the artery width there and the way along the artery from its entry.
+// Drawn in gold: a line across each gap, a reticle on the nearest (3D), a ring on the slice;
+// a picked row adds its way along the artery.
 function measureGaps() {
-  gaps = {};
-  if (state.n) for (const [mode] of GAP_MODES) {
+  gaps = null;
+  const order = [state.gapMode, ...GAP_MODES.map(([m]) => m).filter((m) => m !== state.gapMode)];
+  if (state.n) for (const mode of order) {
     try {
-      const raw = viewer.mma_m1_distance(mode);
+      const raw = viewer.mma_m1_approach(mode, state.topK);
       const rep = raw && raw !== "null" ? JSON.parse(raw) : null;
-      if (rep && (rep.left || rep.right)) gaps[mode] = rep;
+      if (!rep) continue;
+      gaps = { mode, left: rep.routing.left?.ranked ?? [], right: rep.routing.right?.ranked ?? [], within: rep.distance ?? {} };
+      break;
     } catch {}
   }
-  if (gapSel && !gaps[gapSel.mode]?.[gapSel.side]) gapSel = null;
-  $("gaps").replaceChildren(...GAP_MODES.filter(([mode]) => gaps[mode]).flatMap(([mode, name]) => {
-    // a small dot in the colour of the motor cortex result the row measures to
-    const nm = Object.assign(document.createElement("i"), { className: "gm", title: `measured to the ${name} motor cortex` });
-    const vals = Object.assign(document.createElement("span"), { className: "gv" });
-    nm.dataset.m = vals.dataset.m = mode;
-    for (const [side, tag] of GAP_SIDES) {
-      const s = gaps[mode][side];
-      if (!s) continue;
-      const dTxt = s.diameter ? ` Ø${s.diameter.estimated_lumen_mm.toFixed(1)}` : "";
-      const b = Object.assign(document.createElement("button"), { textContent: `${tag} ${s.min_dist_mm.toFixed(1)}${dTxt}`, title: `${gapText(mode, name, side, s)}\nclick to go there` });
-      Object.assign(b.dataset, { a: "gap", m: mode, s: side });
-      vals.append(b);
+  gapSel = gapSel?.filter((g) => gaps?.[g.side].some((s) => s.rank === g.rank)) ?? null;
+  if (!gapSel?.length) gapSel = null;
+  gapHover = null;
+  const cell = (text, cls = "") => Object.assign(document.createElement("span"), { textContent: text, className: cls });
+  const rows = [];
+  if (gapList().length) {
+    const head = Object.assign(document.createElement("div"), { className: "gh", title: "the branches of the artery nearest the motor cortex, nearest first, all in mm\ngap: artery to motor cortex · Ø: width of the artery there\nroute: length along the artery from the pterion to that spot" });
+    head.append(cell("mm"), cell("#"), cell("gap"), cell("Ø"), cell("route"));
+    rows.push(head);
+    for (const { side, tag, s } of gapList()) {
+      const row = Object.assign(document.createElement("div"), { className: "gr", title: `${gapText(side, s)}\nclick: go there and show only this spot and the way to it\nclick more to add them · again: drop it · none picked: all shown` });
+      Object.assign(row.dataset, { a: "gap", s: side, r: s.rank });
+      row.append(cell(s.rank === 1 ? tag : ""), cell(s.rank), cell(s.contact ? "0.0" : s.min_dist_mm.toFixed(1)), cell(s.diameter ? s.diameter.estimated_lumen_mm.toFixed(1) : "–"), cell(s.route ? s.route.pterion_to_target_mm.toFixed(0) : "–"));
+      rows.push(row);
     }
-    vals.append("mm");
-    return [nm, vals];
-  }));
+  }
+  $("gaps").replaceChildren(...rows);
   drawGaps();
 }
 
@@ -722,45 +736,75 @@ const DIAM_LABEL = {
   ncct_groove_murray: "NCCT groove/Murray",
 };
 
-function gapText(mode, name, side, s) {
-  const where = s.segment_name || (s.division && `${s.division} branch`);
-  const d = s.diameter;
+function gapText(side, s) {
+  const d = s.diameter, r = s.route, w = s.rank === 1 ? gaps.within?.[side] : null;
   const dTxt = d
     ? ` · Ø ${d.estimated_lumen_mm.toFixed(2)}±${d.uncertainty_mm.toFixed(2)} mm (${DIAM_LABEL[d.method] ?? d.method}${d.groove_width_mm ? `, groove ${d.groove_width_mm.toFixed(1)} mm` : ""})`
     : "";
-  return `${side} mma to m1 (${name}): ${s.contact ? "touching" : `${s.min_dist_mm.toFixed(2)} mm`}${dTxt}${where ? ` at ${where}` : ""} · ${s.mma_within_5mm_mm.toFixed(0)} mm within 5 mm, ${s.mma_within_10mm_mm.toFixed(0)} within 10`;
+  const rTxt = r
+    ? `\nroute: ${r.pterion_to_target_mm.toFixed(0)} mm along the artery from the pterion${r.entry_kind === "foramen_spinosum" ? ` (${r.path_length_mm.toFixed(0)} from the foramen spinosum)` : ""} · ${r.num_bifurcations} branching${r.num_bifurcations === 1 ? "" : "s"} · sharpest turn ${r.max_turn_angle_deg.toFixed(0)}°${r.min_route_lumen_mm ? ` · narrowest ${r.min_route_lumen_mm.toFixed(1)} mm` : ""}`
+    : "";
+  return `${side} mma, nearest branch ${s.rank} to m1 (${gapName()}): ${s.contact ? "touching" : `${s.min_dist_mm.toFixed(2)} mm`}${dTxt}${s.segment_name ? ` at ${s.segment_name}` : ""}${w ? ` · ${w.mma_within_5mm_mm.toFixed(0)} mm of artery within 5 mm, ${w.mma_within_10mm_mm.toFixed(0)} within 10` : ""}${rTxt}`;
 }
 
 function drawGaps() {
-  const out = [];
-  for (const { mode, s } of gapList()) {
-    if (!gapShown(mode) || soloIds) continue;
-    out.push(...s.mma_voxel, ...s.m1_voxel);
-    const c = gapMid(s);
+  const out = [], focus = gapFocus();
+  const cross = (c, r0, r1) => {
     for (let a = 0; a < 3; a++) for (const sign of [-1, 1]) {
       const p0 = c.slice(), p1 = c.slice(), mm = sign / Math.max(state.spacing[a], 0.1);
-      p0[a] += 3 * mm; p1[a] += 8 * mm;
+      p0[a] += r0 * mm; p1[a] += r1 * mm;
       out.push(...p0, ...p1);
+    }
+  };
+  if (gapShown() && !soloIds) for (const { side, s } of gapList()) {
+    const on = gapOn(side, s);
+    if (focus && !on) continue;
+    out.push(...s.mma_voxel, ...s.m1_voxel);
+    if (on || s.rank === 1) cross(gapMid(s), 3, 8);
+    if (on && s.route) {
+      const p = s.route.path_voxel;
+      for (let i = 0; i + 5 < p.length; i += 3) out.push(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]);
+      if (s.route.pterion_voxel) cross(s.route.pterion_voxel, 0, 2.5);
     }
   }
   viewer.set_measure_lines(new Float32Array(out));
+  const T = $("tools");
+  T.dataset.p = state.panel;
+  for (const b of T.querySelectorAll('[data-a="panel"]')) b.classList.toggle("on", b.dataset.v === state.panel);
+  for (const b of T.querySelectorAll('[data-a="gmode"]')) {
+    b.classList.toggle("on", b.dataset.v === gaps?.mode);
+    b.disabled = !state.n || !mapIds.some((id) => (b.dataset.v === "ai" ? [3, 4, 9, 10] : [7, 8, 9, 10]).includes(id));
+  }
+  for (const b of T.querySelectorAll('[data-a="topk"]')) b.classList.toggle("on", +b.dataset.v === state.topK);
+  $("gopt").hidden = !gaps;
   $("gap").classList.toggle("off", !(state.labels && state.gap));
   $("gap").classList.toggle("done", gapList().length > 0);
-  for (const el of $("gaps").children) el.classList.toggle("off", !gapShown(el.dataset.m));
-  for (const b of $("gaps").querySelectorAll("button")) b.classList.toggle("sel", gapSel?.mode === b.dataset.m && gapSel?.side === b.dataset.s);
+  $("gaps").classList.toggle("off", !gapShown());
+  for (const el of $("gaps").querySelectorAll(".gr")) el.classList.toggle("sel", !!gapSel?.some((g) => g.side === el.dataset.s && g.rank === +el.dataset.r));
 }
 
-// Show one measurement: switch on what it runs between and move the slice onto it.
-function goGap(mode, side) {
-  const s = gaps[mode]?.[side];
+// Show one spot: switch on what it runs between, move the slice onto it and draw the way
+// along the artery to it. A second click on the picked row goes back to all of them.
+function goGap(side, rank, keep = false) {
+  const s = gaps?.[side]?.find((g) => g.rank === rank);
   if (!s) return;
-  gapSel = { mode, side };
-  state.gap = state.vis.mma = state.vis[mode] = true;
+  if (!keep && gapPicked(side, s)) {
+    gapSel = gapSel.filter((g) => !gapIs(g, side, s));
+    if (!gapSel.length) gapSel = null;
+    drawGaps();
+    placeGaps2d();
+    invalidate();
+    return status("");
+  }
+  gapSel = keep ? [{ side, rank }] : [...(gapSel ?? []), { side, rank }];
+  state.gap = state.vis.mma = state.vis[gaps.mode] = true;
   if (!state.labels) toggle("labels", true);
   else applyShow();
   moveCross(gapMid(s), -1); // every plane, so the crosshair lands on the spot
   invalidate();
-  status(gapText(mode, GAP_MODES.find(([m]) => m === mode)[1], side, s), { hold: 12000 });
+  // the short of it; the row's tooltip has the rest
+  const r = s.route;
+  status(`${side} mma, nearest branch ${rank}: ${s.contact ? "touching m1" : `${s.min_dist_mm.toFixed(1)} mm from m1`}${s.diameter ? ` · Ø ${s.diameter.estimated_lumen_mm.toFixed(1)} mm` : ""}${r ? ` · ${r.pterion_to_target_mm.toFixed(0)} mm along the artery from the pterion, ${r.num_bifurcations} branching${r.num_bifurcations === 1 ? "" : "s"}` : ""}`, { hold: 7000 });
 }
 
 // The measure button: run whatever is still missing, then go to the tightest spot.
@@ -774,7 +818,7 @@ async function measure() {
   const all = gapList();
   if (!all.length) return status("nothing to measure: no artery or no motor cortex was found", { error: true, hold: 8000 });
   const best = all.reduce((a, b) => (b.s.min_dist_mm < a.s.min_dist_mm ? b : a));
-  goGap(best.mode, best.side);
+  goGap(best.side, best.s.rank, true);
 }
 
 function placeGaps2d() {
@@ -785,18 +829,33 @@ function placeGaps2d() {
     if (text) n.textContent = text;
     return n;
   };
-  const near = gapList().filter(({ mode, s }) => gapShown(mode) && !soloIds && Math.abs(gapMid(s)[a] - state.k) * state.spacing[a] <= 3);
-  const both = new Set(near.map((g) => g.mode)).size > 1;
+  const focus = gapFocus(), mmOff = (p) => Math.abs(p[a] - state.k) * state.spacing[a];
+  const list = gapShown() && !soloIds ? gapList() : [];
   const nodes = [];
-  for (const { mode, name, side, s } of near) {
+  // the way to the picked spot, where it runs within 2 mm of this slice
+  for (const { side, s } of list) {
+    const p = s.route?.path_voxel;
+    if (!p || !gapOn(side, s)) continue;
+    let d = "", pen = false;
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      const v = [p[i], p[i + 1], p[i + 2]], q = mmOff(v) <= 2 ? viewer.slice_point(...v) : [];
+      if (q.length) d += `${pen ? "L" : "M"}${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+      pen = q.length > 0;
+    }
+    if (d) nodes.push(el("path", { d, class: "way" }));
+  }
+  for (const { side, s } of list) {
+    if (mmOff(gapMid(s)) > 3) continue;
     const q1 = viewer.slice_point(...s.mma_voxel), q2 = viewer.slice_point(...s.m1_voxel);
     if (!q1.length || !q2.length) continue;
     const [x, y] = [0.5 * (q1[0] + q2[0]), 0.5 * (q1[1] + q2[1])];
-    const g = el("g", gapSel?.mode === mode && gapSel?.side === side ? { class: "sel" } : {});
+    const on = gapOn(side, s), full = on || (!focus && s.rank === 1);
+    if (focus && !on) continue;
+    const g = el("g", on ? { class: "sel" } : full ? {} : { class: "minor" });
     g.append(
-      el("circle", { cx: x, cy: y, r: 12 }),
+      el("circle", { cx: x, cy: y, r: full ? 12 : 8 }),
       el("line", { x1: q1[0], y1: q1[1], x2: q2[0], y2: q2[1] }),
-      el("text", { x, y: y + (both && mode === "cl" ? 40 : 27), "text-anchor": "middle" }, `${s.min_dist_mm.toFixed(1)} mm${s.diameter ? ` · Ø${s.diameter.estimated_lumen_mm.toFixed(1)}` : ""}${both ? ` ${name}` : ""}`),
+      el("text", { x, y: y + (full ? 27 : 21), "text-anchor": "middle" }, full ? `${s.min_dist_mm.toFixed(1)} mm${s.diameter ? ` · Ø${s.diameter.estimated_lumen_mm.toFixed(1)}` : ""}` : `${s.rank}`),
     );
     nodes.push(g);
   }
@@ -1377,7 +1436,7 @@ function resetTools() {
   }
   for (const el of $("tools").querySelectorAll(".mode")) el.hidden = true;
   netOut = {};
-  for (const b of $("tools").querySelectorAll("button:not(.tab)")) b.disabled = true;
+  for (const b of $("tools").querySelectorAll('button:not(.tab):not([data-a="panel"])')) b.disabled = true;
   $("cmp").hidden = true;
   gapSel = null;
   measureGaps();
@@ -1473,11 +1532,27 @@ async function runTool(id) {
 }
 
 $("tools").addEventListener("click", (e) => {
-  const act = e.target.dataset.a, id = e.target.closest(".tool")?.dataset.t;
+  const hit = e.target.closest("[data-a]"), act = hit?.dataset.a, id = e.target.closest(".tool")?.dataset.t;
   if (act === "tab") $("tools").classList.toggle("shut");
   else if (act === "run") runTool(id);
   else if (act === "measure") measure();
-  else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
+  else if (act === "gap") goGap(hit.dataset.s, +hit.dataset.r);
+  else if (act === "panel") {
+    if (state.panel === hit.dataset.v) return;
+    state.panel = hit.dataset.v;
+    if (state.panel === "routes" && pinIds?.some(isBrain)) pinLegend(null); // a kept brain structure would leave nothing drawn
+    applyShow();
+    readout();
+    invalidate();
+  }
+  else if (act === "gmode" || act === "topk") {
+    if (act === "gmode") { state.gapMode = hit.dataset.v; gapSel = null; }
+    else state.topK = +hit.dataset.v;
+    state.gap = true;
+    measureGaps();
+    placeGaps2d();
+    invalidate();
+  }
   else if (act === "gapvis") {
     if (!state.labels) { state.gap = true; toggle("labels", true); }
     else { state.gap = !state.gap; applyShow(); invalidate(); }
@@ -1497,6 +1572,18 @@ $("tools").addEventListener("click", (e) => {
     else { state.vis[id] = !state.vis[id]; applyShow(); readout(); invalidate(); }
   }
 });
+// A mouse over a row of the list previews the way to that spot.
+const hoverGap = (e) => {
+  const row = e.pointerType === "touch" ? null : e.target.closest?.(".gr");
+  const next = row ? { side: row.dataset.s, rank: +row.dataset.r } : null;
+  if (next?.side === gapHover?.side && next?.rank === gapHover?.rank) return;
+  gapHover = next;
+  drawGaps();
+  placeGaps2d();
+  invalidate();
+};
+$("gaps").addEventListener("pointerover", hoverGap);
+$("gaps").addEventListener("pointerleave", hoverGap);
 // The panel sits in the 3D view: keep its clicks from orbiting or scrubbing, and its
 // buttons from taking keyboard focus (space would press them again).
 for (const type of ["pointerdown", "pointermove", "dblclick", "wheel"]) $("tools").addEventListener(type, (e) => e.stopPropagation());

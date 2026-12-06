@@ -286,24 +286,45 @@ body.touch #tools .tool > .opt, body.touch #tools .tool > .sub { line-height: 2;
 #tools .mode[hidden] { display: none; }
 #tools #cmp { grid-column: 5; color: var(--dim); white-space: nowrap; }
 /* closest approach of the artery to the motor cortex: a header row, then one row per method */
-#tools #gap, #tools #gaps { display: contents; --c: #ffdb38; }
+/* the panel's two pages: segment (the three tools) and routes (artery to motor cortex) */
+#tools .pick { grid-column: 1 / -1; display: flex; gap: 14px; margin-bottom: 3px; border-bottom: 1px solid var(--line); }
+#tools .pick button { color: var(--dim); }
+#tools .pick button.on { color: var(--fg); }
+#tools .pick button:hover { color: var(--accent); }
+#tools[data-p="routes"] .tool, #tools[data-p="segment"] #gap, #tools[data-p="segment"] #gopt, #tools[data-p="segment"] #gaps { display: none; }
+#tools #gap, #tools #gopt { display: contents; --c: #ffdb38; }
+#tools #gopt[hidden] { display: none; }
 #tools #gap > * { white-space: nowrap; }
 #tools #gap > .dot { grid-column: 1; }
 #tools #gap > span { grid-column: 2; color: var(--dim); }
 #tools #gap:not(.off).done > span { color: var(--fg); }
 #tools #gap > button[data-a="measure"] { grid-column: 3 / -1; }
-#tools #gap::before { content: ""; grid-column: 1 / -1; margin: 5px 0 3px; border-top: 1px solid var(--line); }
-#tools #gaps .gm { grid-column: 1; width: 5px; height: 5px; align-self: center; justify-self: center; border-radius: 50%; background: #ff5c8a; cursor: help; }
-#tools #gaps .gm[data-m="cl"] { background: #ffb347; }
-#tools #gaps .gv { grid-column: 2 / -1; display: flex; gap: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#tools #gaps .gv button { color: var(--fg); }
-#tools #gaps .gv button:hover, #tools #gaps .gv button.sel { color: var(--c); }
-#tools #gaps .off { opacity: 0.45; }
-
+#tools #gopt > .sub { grid-column: 2; color: var(--dim); line-height: 1.5; cursor: default; }
+#tools #gopt > .opt { grid-column: 3 / -1; display: flex; gap: 10px; line-height: 1.5; white-space: nowrap; }
+body.touch #tools #gopt > .opt, body.touch #tools #gopt > .sub { line-height: 2; }
+/* the ranked list: side, rank, gap, width, route length; a row is one spot */
+#tools #gaps {
+  --c: #ffdb38; grid-column: 1 / -1; display: grid; grid-template-columns: auto auto 1fr 1fr 1fr; gap: 0 14px;
+  margin-top: 3px; max-height: min(38vh, 250px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#tools #gaps:empty { display: none; }
+#stage.quad #tools #gaps { max-height: min(24vh, 160px); }
+#tools #gaps .gh, #tools #gaps .gr { display: contents; }
+#tools #gaps span { text-align: right; }
+#tools #gaps span:first-child { text-align: left; }
+#tools #gaps .gh span { color: var(--dim); cursor: help; }
+#tools #gaps .gr span { color: var(--fg); cursor: pointer; }
+#tools #gaps .gr span:first-child, #tools #gaps .gr span:nth-child(2) { color: var(--dim); }
+#tools #gaps .gr:hover span, #tools #gaps .gr.sel span { color: var(--c); }
+#tools #gaps.off .gr span { opacity: 0.45; }
 #meas2d { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
 #meas2d line { stroke: #ffdb38; stroke-width: 2; }
 #meas2d circle { fill: none; stroke: #ffdb38; stroke-width: 1; opacity: 0.7; }
 #meas2d g.sel circle { stroke-width: 1.5; opacity: 1; }
+#meas2d g.minor { opacity: 0.6; }
+#meas2d g.minor line { stroke-width: 1.5; }
+#meas2d path.way { fill: none; stroke: #ffdb38; stroke-width: 2; stroke-linejoin: round; opacity: 0.9; }
 #meas2d text { fill: #ffdb38; font: 11px/1 inherit; font-family: inherit; paint-order: stroke; stroke: rgba(11, 11, 12, 0.9); stroke-width: 3px; }
 
 /* hand-placed distance measurements (right-click twice): dots, a line and the length in mm */
@@ -398,8 +419,9 @@ body.touch #legend li { line-height: 1.9; }
   #tools .tab { display: block; }
   #status { white-space: normal; }
   #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line); }
+  #tools #gaps { max-height: 118px; line-height: 1.9; }
   #tools.shut { padding: 0 10px; }
-  #tools.shut > :not(.tab), #tools.shut #gap, #tools.shut #gaps { display: none; }
+  #tools.shut > :not(.tab), #tools.shut #gap, #tools.shut #gopt, #tools.shut #gaps { display: none; }
   #tools:not(.shut) .tab::after { content: " ×"; color: var(--dim); }
   #legtab:not([hidden]) { display: block; }
   #axtab { display: block; }

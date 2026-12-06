@@ -121,9 +121,9 @@ impl ParsedMmaDoc {
 // ============================================================================
 
 #[derive(Clone, Copy)]
-struct SurfacePoint {
-    world: [f64; 3],
-    voxel: [u32; 3],
+pub(crate) struct SurfacePoint {
+    pub(crate) world: [f64; 3],
+    pub(crate) voxel: [u32; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -139,13 +139,13 @@ struct BvhNode {
 
 const LEAF_MAX: usize = 16;
 
-struct Bvh3d {
+pub(crate) struct Bvh3d {
     pts: Vec<SurfacePoint>,
     nodes: Vec<BvhNode>,
 }
 
 impl Bvh3d {
-    fn build(mut pts: Vec<SurfacePoint>) -> Self {
+    pub(crate) fn build(mut pts: Vec<SurfacePoint>) -> Self {
         let mut nodes = Vec::with_capacity((pts.len() / 8).max(1) * 2);
         if !pts.is_empty() {
             let n = pts.len();
@@ -204,14 +204,14 @@ impl Bvh3d {
     }
 
     #[inline]
-    fn root_aabb(&self) -> Option<([f64; 3], [f64; 3])> {
+    pub(crate) fn root_aabb(&self) -> Option<([f64; 3], [f64; 3])> {
         self.nodes.first().map(|n| (n.min, n.max))
     }
 
     /// Exact branch-and-bound minimum squared distance from continuous segment `a..b`
     /// to all points stored in the BVH, pruned against current `best_d2`.
     /// Returns `Some((d2, t_clamped, closest_point))` if a point strictly closer than `best_d2` exists.
-    fn query_segment(
+    pub(crate) fn query_segment(
         &self,
         a: [f64; 3],
         b: [f64; 3],
@@ -330,7 +330,7 @@ impl Bvh3d {
 }
 
 #[inline]
-fn aabb_aabb_dist2(a_min: [f64; 3], a_max: [f64; 3], b_min: [f64; 3], b_max: [f64; 3]) -> f64 {
+pub(crate) fn aabb_aabb_dist2(a_min: [f64; 3], a_max: [f64; 3], b_min: [f64; 3], b_max: [f64; 3]) -> f64 {
     let mut d2 = 0.0;
     for i in 0..3 {
         let g = (a_min[i] - b_max[i]).max(b_min[i] - a_max[i]).max(0.0);
@@ -352,7 +352,7 @@ fn point_aabb_dist2(p: [f64; 3], b_min: [f64; 3], b_max: [f64; 3]) -> f64 {
 /// Exact squared distance from point `p` to continuous 3D segment `a..b`,
 /// returning `(dist_squared, t_clamped_in_0_1)`.
 #[inline]
-fn point_to_segment_dist2(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> (f64, f64) {
+pub(crate) fn point_to_segment_dist2(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> (f64, f64) {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
     let ab2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
@@ -371,14 +371,14 @@ fn point_to_segment_dist2(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> (f64, f64) {
 // Fast 6-Connected Mask Surface Extraction (C-Order & Fortran-Order)
 // ============================================================================
 
-struct SideSurface {
-    voxels: usize,
-    pts: Vec<SurfacePoint>,
-    vox_min: [usize; 3],
-    vox_max: [usize; 3],
+pub(crate) struct SideSurface {
+    pub(crate) voxels: usize,
+    pub(crate) pts: Vec<SurfacePoint>,
+    pub(crate) vox_min: [usize; 3],
+    pub(crate) vox_max: [usize; 3],
 }
 
-fn make_lut(ids: &[u8]) -> [bool; 256] {
+pub(crate) fn make_lut(ids: &[u8]) -> [bool; 256] {
     let mut lut = [false; 256];
     for &id in ids {
         if id != 0 {
@@ -389,7 +389,7 @@ fn make_lut(ids: &[u8]) -> [bool; 256] {
 }
 
 #[inline]
-fn mask_at(mask: &[u8], dims: [usize; 3], fortran_order: bool, x: usize, y: usize, z: usize) -> u8 {
+pub(crate) fn mask_at(mask: &[u8], dims: [usize; 3], fortran_order: bool, x: usize, y: usize, z: usize) -> u8 {
     let idx = if fortran_order {
         (z * dims[1] + y) * dims[0] + x
     } else {
@@ -398,7 +398,7 @@ fn mask_at(mask: &[u8], dims: [usize; 3], fortran_order: bool, x: usize, y: usiz
     mask[idx]
 }
 
-fn extract_bilateral_surfaces(
+pub(crate) fn extract_bilateral_surfaces(
     mask: &[u8],
     dims: [usize; 3],
     fortran_order: bool,
@@ -423,39 +423,51 @@ fn extract_bilateral_surfaces(
         return (left, right);
     }
 
-    let check_push = |side: &mut SideSurface, lut: &[bool; 256], x: usize, y: usize, z: usize| {
-        side.voxels += 1;
-        if x < side.vox_min[0] { side.vox_min[0] = x; }
-        if y < side.vox_min[1] { side.vox_min[1] = y; }
-        if z < side.vox_min[2] { side.vox_min[2] = z; }
-        if x > side.vox_max[0] { side.vox_max[0] = x; }
-        if y > side.vox_max[1] { side.vox_max[1] = y; }
-        if z > side.vox_max[2] { side.vox_max[2] = z; }
+    let scan_slice = |slice_idx: usize| -> (SideSurface, SideSurface) {
+        let mut s_left = SideSurface {
+            pts: Vec::new(),
+            voxels: 0,
+            vox_min: [usize::MAX; 3],
+            vox_max: [0; 3],
+        };
+        let mut s_right = SideSurface {
+            pts: Vec::new(),
+            voxels: 0,
+            vox_min: [usize::MAX; 3],
+            vox_max: [0; 3],
+        };
+        let check_push = |side: &mut SideSurface, lut: &[bool; 256], x: usize, y: usize, z: usize| {
+            side.voxels += 1;
+            if x < side.vox_min[0] { side.vox_min[0] = x; }
+            if y < side.vox_min[1] { side.vox_min[1] = y; }
+            if z < side.vox_min[2] { side.vox_min[2] = z; }
+            if x > side.vox_max[0] { side.vox_max[0] = x; }
+            if y > side.vox_max[1] { side.vox_max[1] = y; }
+            if z > side.vox_max[2] { side.vox_max[2] = z; }
 
-        let on_boundary = x == 0
-            || x + 1 == nx
-            || y == 0
-            || y + 1 == ny
-            || z == 0
-            || z + 1 == nz
-            || !lut[mask_at(mask, dims, fortran_order, x - 1, y, z) as usize]
-            || !lut[mask_at(mask, dims, fortran_order, x + 1, y, z) as usize]
-            || !lut[mask_at(mask, dims, fortran_order, x, y - 1, z) as usize]
-            || !lut[mask_at(mask, dims, fortran_order, x, y + 1, z) as usize]
-            || !lut[mask_at(mask, dims, fortran_order, x, y, z - 1) as usize]
-            || !lut[mask_at(mask, dims, fortran_order, x, y, z + 1) as usize];
+            let on_boundary = x == 0
+                || x + 1 == nx
+                || y == 0
+                || y + 1 == ny
+                || z == 0
+                || z + 1 == nz
+                || !lut[mask_at(mask, dims, fortran_order, x - 1, y, z) as usize]
+                || !lut[mask_at(mask, dims, fortran_order, x + 1, y, z) as usize]
+                || !lut[mask_at(mask, dims, fortran_order, x, y - 1, z) as usize]
+                || !lut[mask_at(mask, dims, fortran_order, x, y + 1, z) as usize]
+                || !lut[mask_at(mask, dims, fortran_order, x, y, z - 1) as usize]
+                || !lut[mask_at(mask, dims, fortran_order, x, y, z + 1) as usize];
 
-        if on_boundary {
-            side.pts.push(SurfacePoint {
-                world: mat4_mul_pt(affine, [x as f64, y as f64, z as f64]),
-                voxel: [x as u32, y as u32, z as u32],
-            });
-        }
-    };
+            if on_boundary {
+                side.pts.push(SurfacePoint {
+                    world: mat4_mul_pt(affine, [x as f64, y as f64, z as f64]),
+                    voxel: [x as u32, y as u32, z as u32],
+                });
+            }
+        };
 
-    if fortran_order {
-        // Contiguous along x: skip 8 zero bytes at a time via u64 word checks (~4 ms on 118M CTA!)
-        for z in 0..nz {
+        if fortran_order {
+            let z = slice_idx;
             let z_off = z * ny * nx;
             for y in 0..ny {
                 let row = &mask[z_off + y * nx..z_off + (y + 1) * nx];
@@ -467,10 +479,10 @@ fn extract_bilateral_surfaces(
                             let id = row[x + dx] as usize;
                             if id != 0 {
                                 if left_lut[id] {
-                                    check_push(&mut left, left_lut, x + dx, y, z);
+                                    check_push(&mut s_left, left_lut, x + dx, y, z);
                                 }
                                 if right_lut[id] {
-                                    check_push(&mut right, right_lut, x + dx, y, z);
+                                    check_push(&mut s_right, right_lut, x + dx, y, z);
                                 }
                             }
                         }
@@ -481,19 +493,17 @@ fn extract_bilateral_surfaces(
                     let id = row[x] as usize;
                     if id != 0 {
                         if left_lut[id] {
-                            check_push(&mut left, left_lut, x, y, z);
+                            check_push(&mut s_left, left_lut, x, y, z);
                         }
                         if right_lut[id] {
-                            check_push(&mut right, right_lut, x, y, z);
+                            check_push(&mut s_right, right_lut, x, y, z);
                         }
                     }
                     x += 1;
                 }
             }
-        }
-    } else {
-        // C-order: contiguous along z
-        for x in 0..nx {
+        } else {
+            let x = slice_idx;
             let x_off = x * ny * nz;
             for y in 0..ny {
                 let row = &mask[x_off + y * nz..x_off + (y + 1) * nz];
@@ -505,10 +515,10 @@ fn extract_bilateral_surfaces(
                             let id = row[z + dz] as usize;
                             if id != 0 {
                                 if left_lut[id] {
-                                    check_push(&mut left, left_lut, x, y, z + dz);
+                                    check_push(&mut s_left, left_lut, x, y, z + dz);
                                 }
                                 if right_lut[id] {
-                                    check_push(&mut right, right_lut, x, y, z + dz);
+                                    check_push(&mut s_right, right_lut, x, y, z + dz);
                                 }
                             }
                         }
@@ -519,16 +529,48 @@ fn extract_bilateral_surfaces(
                     let id = row[z] as usize;
                     if id != 0 {
                         if left_lut[id] {
-                            check_push(&mut left, left_lut, x, y, z);
+                            check_push(&mut s_left, left_lut, x, y, z);
                         }
                         if right_lut[id] {
-                            check_push(&mut right, right_lut, x, y, z);
+                            check_push(&mut s_right, right_lut, x, y, z);
                         }
                     }
                     z += 1;
                 }
             }
         }
+        (s_left, s_right)
+    };
+
+    let merge_surf = |dst: &mut SideSurface, src: SideSurface| {
+        if src.voxels == 0 {
+            return;
+        }
+        dst.voxels += src.voxels;
+        for a in 0..3 {
+            if src.vox_min[a] < dst.vox_min[a] { dst.vox_min[a] = src.vox_min[a]; }
+            if src.vox_max[a] > dst.vox_max[a] { dst.vox_max[a] = src.vox_max[a]; }
+        }
+        dst.pts.extend(src.pts);
+    };
+
+    let n_slices = if fortran_order { nz } else { nx };
+    #[cfg(feature = "parallel")]
+    if nx * ny * nz >= 2_000_000 {
+        use rayon::prelude::*;
+        let partials: Vec<(SideSurface, SideSurface)> =
+            (0..n_slices).into_par_iter().map(scan_slice).collect();
+        for (sl, sr) in partials {
+            merge_surf(&mut left, sl);
+            merge_surf(&mut right, sr);
+        }
+        return (left, right);
+    }
+
+    for s in 0..n_slices {
+        let (sl, sr) = scan_slice(s);
+        merge_surf(&mut left, sl);
+        merge_surf(&mut right, sr);
     }
 
     (left, right)
@@ -564,12 +606,45 @@ fn compute_side_distance(
     if segments.is_empty() || surf.pts.is_empty() {
         return None;
     }
-
     let m1_voxels = surf.voxels;
     let m1_surface_voxels = surf.pts.len();
     let vox_min = surf.vox_min;
     let vox_max = surf.vox_max;
     let bvh = Bvh3d::build(surf.pts);
+    compute_side_distance_with_bvh(
+        side_name,
+        segments,
+        &bvh,
+        m1_voxels,
+        m1_surface_voxels,
+        vox_min,
+        vox_max,
+        mask,
+        dims,
+        fortran_order,
+        affine,
+        side_lut,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_side_distance_with_bvh(
+    side_name: &str,
+    segments: &[SegmentJson],
+    bvh: &Bvh3d,
+    m1_voxels: usize,
+    m1_surface_voxels: usize,
+    vox_min: [usize; 3],
+    vox_max: [usize; 3],
+    mask: &[u8],
+    dims: [usize; 3],
+    fortran_order: bool,
+    affine: &Mat4,
+    side_lut: &[bool; 256],
+) -> Option<SideDistanceResult> {
+    if segments.is_empty() || m1_surface_voxels == 0 {
+        return None;
+    }
     let (root_min, root_max) = bvh.root_aabb()?;
 
     // Flatten polyline segments into continuous 3D edges in physical world mm

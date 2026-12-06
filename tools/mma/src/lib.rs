@@ -10,6 +10,7 @@ pub mod img;
 pub mod m1;
 pub mod m1_classical;
 pub mod math;
+pub mod routing;
 pub mod session;
 pub mod tree;
 

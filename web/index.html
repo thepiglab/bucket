@@ -71,6 +71,7 @@
     </div>
     <div id="tools">
       <button class="tab" data-a="tab">tools</button>
+      <div class="pick"><button data-a="panel" data-v="segment" title="trace the artery and label the brain">segment</button><button data-a="panel" data-v="routes" title="where the artery comes closest to the motor cortex, and the way along it to each spot">routes</button></div>
       <div class="tool" data-t="mma">
         <button class="dot" data-a="vis" title="show / hide the artery"></button><span>mma</span>
         <button data-a="run" title="trace the middle meningeal artery on this scan">trace</button><output></output>
@@ -87,8 +88,12 @@
         <output id="cmp" hidden></output>
       </div>
       <div id="gap">
-        <button class="dot" data-a="gapvis" title="show / hide the measurement"></button><span>mma ↔ m1</span>
-        <button data-a="measure" title="closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot">measure</button>
+        <button class="dot" data-a="gapvis" title="show / hide the measurement"></button><span>mma → m1</span>
+        <button data-a="measure" title="the branches of the artery nearest the motor cortex: runs what is missing, then goes to the tightest spot">measure</button>
+      </div>
+      <div id="gopt" hidden>
+        <span class="sub">to</span><div class="opt"><button data-a="gmode" data-v="ai" title="measure to the motor cortex of the whole-brain result">whole brain</button><button data-a="gmode" data-v="cl" title="measure to the classical motor cortex">classical</button></div>
+        <span class="sub" title="how many branches to list per side, nearest first">nearest</span><div class="opt"><button data-a="topk" data-v="1">1</button><button data-a="topk" data-v="3">3</button><button data-a="topk" data-v="5">5</button><button data-a="topk" data-v="10">10</button></div>
       </div>
       <div id="gaps"></div>
     </div>

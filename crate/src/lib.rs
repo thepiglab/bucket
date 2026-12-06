@@ -405,6 +405,78 @@ impl Viewer {
         serde_json::to_string(&rep).map_err(js)
     }
 
+    /// The `top_k` branches of the traced artery that come closest to the motor cortex, per side,
+    /// nearest first and at least 4 mm apart: for each the gap, the lumen width there and the way
+    /// along the artery from its entry (foramen spinosum, or the pterion) to that spot. Also the
+    /// plain closest-approach report (`distance`). Route points are added in canonical voxel
+    /// indices (`path_voxel`, flat xyz) so they can be drawn. `mode` as in `mma_m1_distance`.
+    pub fn mma_m1_approach(&self, mode: &str, top_k: usize) -> Result<String, JsValue> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else {
+            return Err(js("no volume loaded"));
+        };
+        if self.label_ids.len() != vol.dims[0] * vol.dims[1] * vol.dims[2]
+            || (self.mma_left.is_empty() && self.mma_right.is_empty())
+        {
+            return Ok("null".to_string());
+        }
+        let (l_ids, r_ids): (&[u8], &[u8]) = match mode {
+            "ai" => (&[3, 9], &[4, 10]),
+            "cl" => (&[7, 9], &[8, 10]),
+            _ => (&[3, 7, 9], &[4, 8, 10]),
+        };
+        let grid = mma_tree::tree::FortranI16Grid {
+            data: &vol.data,
+            dims: vol.dims,
+            spacing: [vol.spacing[0] as f64, vol.spacing[1] as f64, vol.spacing[2] as f64],
+            affine: vol.affine,
+        };
+        let cfg = mma_tree::routing::RoutingConfig { top_k: top_k.clamp(1, 12), ..Default::default() };
+        let (dist, routes) = mma_tree::routing::compute_mma_m1_distance_and_routing(
+            Some(&grid),
+            &self.mma_left,
+            &self.mma_right,
+            &self.label_ids,
+            vol.dims,
+            true,
+            &vol.affine,
+            l_ids,
+            r_ids,
+            None,
+            cfg,
+        );
+        if routes.left.is_none() && routes.right.is_none() {
+            return Ok("null".to_string());
+        }
+        let inv = mma_tree::math::mat4_inv_affine(&vol.affine).map_err(js)?;
+        let to_vox = |w: &serde_json::Value| -> Option<[f64; 3]> {
+            let a = w.as_array()?;
+            Some(mma_tree::math::mat4_mul_pt(&inv, [a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]))
+        };
+        let mut routing = serde_json::to_value(&routes).map_err(js)?;
+        for side in ["left", "right"] {
+            let Some(ranked) = routing[side]["ranked"].as_array_mut() else { continue };
+            for r in ranked {
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("canonical_mma");
+                    o.remove("canonical_m1");
+                }
+                let Some(route) = r.get_mut("route").and_then(|x| x.as_object_mut()) else { continue };
+                let mut flat = Vec::new();
+                if let Some(pts) = route.remove("path_world_mm") {
+                    for p in pts.as_array().into_iter().flatten() {
+                        if let Some(v) = to_vox(p) {
+                            flat.extend(v.iter().map(|c| (c * 100.0).round() / 100.0));
+                        }
+                    }
+                }
+                let pt = route.get("pterion_world_mm").and_then(to_vox);
+                route.insert("path_voxel".into(), serde_json::json!(flat));
+                route.insert("pterion_voxel".into(), serde_json::json!(pt));
+            }
+        }
+        serde_json::to_string(&serde_json::json!({ "distance": dist, "routing": routing })).map_err(js)
+    }
+
     /// Load an integer label map (.nii / .nii.gz, ids 0–255, 0 = background) that lies
     /// on the loaded volume's grid. Returns the ids present. Blocks while decoding.
     pub fn set_labelmap(&mut self, bytes: Vec<u8>) -> Result<Vec<u32>, JsValue> {
