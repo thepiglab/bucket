@@ -184,10 +184,11 @@ header > * { flex: none; }
 #legend li.pin, #legend.solo li.pin { opacity: 1; color: var(--fg); }
 #legend li.pin > span { outline: 1px solid var(--fg); outline-offset: 2px; }
 #legend[hidden] { display: none; }
-/* many structures (whole-brain network): two columns on a dark backing, so it reads over the slice */
+/* many structures (whole-brain network): two columns on a panel like the tools one, so it reads over the slice
+   (a see-through backing turned grey wherever it crossed the bright skull) */
 #legend.many {
   display: grid; grid-template-columns: auto auto; gap: 0 16px; pointer-events: auto;
-  padding: 4px 8px; margin-left: -8px; background: rgba(0, 0, 0, 0.62);
+  padding: 4px 8px; margin-left: -8px; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
 }
 #status {
   position: absolute; left: 12px; top: 10px; z-index: 2; max-width: calc(100% - 24px);

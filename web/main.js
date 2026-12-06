@@ -100,6 +100,7 @@ function bindPane(el, ax, main) {
     if (e.target.closest("button, #legend")) return;
     try { el.setPointerCapture(e.pointerId); } catch {}
     hu.textContent = ""; // the hover readout would go stale during a drag
+    hoverLabel(null); // and so would the structure the hover left alone
     const touch = e.pointerType === "touch";
     if (touch) {
       clearTimeout(press);
@@ -134,7 +135,9 @@ function bindPane(el, ax, main) {
     if (drag && !e.buttons) drag = null; // button already released: let go
     if (drag) {
       // a right press only becomes a drag once it has travelled: a right-click places a dot
-      drag.moved ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
+      // far: it travelled at some point, so it is no click even if it ends where it began
+      drag.far ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
+      drag.moved ||= drag.far;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved) return;
       clearTimeout(press);
@@ -169,7 +172,7 @@ function bindPane(el, ax, main) {
   el.addEventListener("pointerup", (e) => {
     // right-click (no drag): a measuring dot on the voxel under the cursor
     lift(e);
-    const still = drag && !drag.fired && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
+    const still = drag && !drag.fired && !drag.far && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
     if (still && drag.other) placeDot(probe(e));
     else if (still) {
       // a click keeps the structure under it alone (again: all back), as a click on its legend row;
@@ -428,9 +431,8 @@ function applyShow() {
   // one button for the two modes: it names what is shown, a click flips it
   const mode = $("tools").querySelector(".mode"), all = state.brainMode === "all";
   mode.textContent = all ? "all" : "eloquent";
-  mode.title = all
-    ? "showing every structure\nclick: only the eloquent ones (M1, sensory, motor and language cortex, insula, deep grey matter, ventricles)"
-    : "showing only the eloquent structures (M1, sensory, motor and language cortex, insula, deep grey matter, ventricles)\nclick: show every structure";
+  const elo = "eloquent cortex (motor, sensory, language) with the insula, deep grey matter and lateral ventricles";
+  mode.title = all ? `showing every structure\nclick: only ${elo}` : `showing only ${elo}\nclick: every structure`;
   delete mode.dataset.tip;
   drawGaps();
 }

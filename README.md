@@ -1,6 +1,6 @@
 # bucket
 
-Head CT viewer in the browser. It labels the motor cortex and 16 more brain structures with a
+Head CT viewer in the browser. It labels the motor cortex and 15 more brain structures with a
 neural network, traces the middle meningeal artery, and measures how close the two come, all
 on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
 
@@ -197,17 +197,48 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
-| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
+| 11 to 38 | 15 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
-The network labels the whole brain in one run. Besides M1 it marks the postcentral gyrus (S1),
-superior frontal gyrus / SMA, paracentral lobule, caudal middle frontal (premotor), Broca's and
-Wernicke's areas and their right-side counterparts, superior parietal lobule, insula, the rest
-of the frontal cortex, temporal and occipital cortex, deep grey matter, lateral ventricles,
-white matter, the fluid around the brain with the 3rd and 4th ventricle, and brainstem with
-cerebellum. The `whole brain` row in the tools panel runs the network; its dot shows or hides the result (M1 included); `eloquent` keeps
-only sensory, motor and language cortex, insula, deep grey matter and the lateral ventricles.
+The network labels the whole brain in one run, left and right separately except where noted.
+The names in the first column are the ones in the legend.
+
+| legend | ids (L / R) | what it is |
+|---|---|---|
+| M1 | 3 / 4 | Precentral gyrus, the primary motor cortex. It sends the commands for voluntary movement of the opposite side of the body. |
+| S1 | 11 / 12 | Postcentral gyrus, the primary somatosensory cortex, just behind M1. It receives touch, position and pain from the opposite side. |
+| SMA | 13 / 14 | Superior frontal gyrus, including the supplementary motor area. Plans and starts movements; injury can leave a temporary weakness or loss of speech. |
+| Paracentral | 15 / 16 | Paracentral lobule on the inner face of the hemisphere. The motor and sensory areas for the leg and foot. |
+| cMFG | 17 / 18 | Caudal middle frontal gyrus, the premotor cortex in front of M1. Prepares movements and holds the frontal eye field. |
+| Broca | 19 / 20 | Inferior frontal gyrus, pars opercularis and triangularis. On the language-dominant side (usually the left) this is Broca's area, which produces speech; the right side is labelled as its homologue. |
+| Wernicke | 21 / 22 | Inferior parietal lobule with the superior temporal gyrus. On the dominant side this holds Wernicke's area, which understands language; the right side is its homologue. |
+| SPL | 23 / 24 | Superior parietal lobule with the precuneus. Combines vision and touch to know where the body and things around it are. |
+| Insula | 25 / 26 | Insular cortex, folded deep inside the lateral sulcus. Involved in taste, inner body sensations and speech planning. |
+| Frontal | 27 / 28 | The rest of the frontal cortex, mostly the prefrontal lobe. Planning, judgement and behaviour. |
+| Temp/Occ | 29 / 30 | Temporal and occipital cortex, one class. Hearing, memory and object recognition in the temporal lobe; vision in the occipital lobe. |
+| Deep GM | 31 / 32 | Deep grey matter: thalamus, basal ganglia and hippocampus. Relays for sensation and movement, and memory. |
+| Lat Vent | 33 / 34 | Lateral ventricle, the fluid-filled cavity inside each hemisphere. A landmark, not brain tissue. |
+| White Matter | 35 / 36 | Cerebral white matter, the fibre tracts that connect the cortical areas. |
+| CSF | 37 | Cerebrospinal fluid around the brain plus the 3rd and 4th ventricles, one label for both sides. |
+| Brainstem/Cb | 38 | Brainstem and cerebellum, one label. Breathing, alertness and the cranial nerves; the cerebellum coordinates movement. |
+
+The `whole brain` row in the tools panel runs the network; its dot shows or hides the result (M1 included).
+The button at the end of the row switches between two sets:
+
+- `all`: every structure in the table.
+- `eloquent`: M1, S1, SMA, paracentral lobule, cMFG, Broca, Wernicke, insula, deep grey matter and
+  the lateral ventricles.
+
+"Eloquent cortex" is the neurosurgical term for brain where an injury leaves an obvious deficit:
+movement, sensation, language and vision (the Spetzler–Martin grading of brain AVMs uses it, for
+example). Our set is close to that, not the same: the lateral ventricles are in it as a landmark,
+not because they are eloquent, and the visual cortex and brainstem are left out because the network
+lumps them into larger classes (Temp/Occ, Brainstem/Cb) that are mostly not eloquent.
+
+![Hovering a structure in the slice leaves it alone in every view](docs/hover.webp)
+
+Hovering a structure in a plane shows only it, a click keeps it, and a second click brings all back.
 
 White matter and the fluid around the brain wrap everything else, so they are drawn on cut
 surfaces only (the slices and the cap of the 3D cut), not inside the 3D volume, and they come
@@ -336,7 +367,7 @@ it reaches Dice 0.87 and a surface distance of 0.8 mm. A scan takes 2.5 to 4.5 s
 and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M weights (5.7 MB as 16-bit floats).
 
 The numbers in this section are for that M1-only network. The network the viewer ships now
-(`web/models/m1_unet3d_f16.bin`, 9.5 M weights, 18 MB) is a later one that labels 16 more
+(`web/models/m1_unet3d_f16.bin`, 9.5 M weights, 18 MB) is a later one that labels 15 more
 structures in the same run (see [Labels](#labels)); its M1 goes through the same full-resolution
 refinement, and a scan takes 6 to 11 s in the browser. Its training scripts and held-out
 numbers are not in this repository yet.

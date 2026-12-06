@@ -4,6 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>ct</title>
+<meta name="description" content="Head CT viewer in the browser: labels the motor cortex and 15 more brain structures with a neural network, traces the middle meningeal artery, and measures how close the two come, all on your own machine.">
+<!-- Link previews: iMessage plays the video as a muted loop, other apps show the card. Absolute URLs on purpose
+     (crawlers need them). Bump -v1 in the file names on every change, since previews are cached by URL. -->
+<link rel="canonical" href="https://thepiglab.github.io/bucket/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://thepiglab.github.io/bucket/">
+<meta property="og:site_name" content="bucket">
+<meta property="og:title" content="bucket · head CT viewer">
+<meta property="og:description" content="Whole-brain labels, the middle meningeal artery and how close they come, in 3D and slice by slice, all in your browser.">
+<meta property="og:image" content="https://thepiglab.github.io/bucket/og/bucket-brain-v1.jpg">
+<meta property="og:image:secure_url" content="https://thepiglab.github.io/bucket/og/bucket-brain-v1.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1008">
+<meta property="og:image:alt" content="A head CT in the viewer: on the left a 3D skull with colour-coded brain structures and the traced middle meningeal artery, on the right an axial slice with the same labels.">
+<meta property="og:video" content="https://thepiglab.github.io/bucket/og/bucket-brain-v1.mp4">
+<meta property="og:video:secure_url" content="https://thepiglab.github.io/bucket/og/bucket-brain-v1.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="960">
+<meta property="og:video:height" content="504">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="bucket · head CT viewer">
+<meta name="twitter:description" content="Whole-brain labels, the middle meningeal artery and how close they come, in 3D and slice by slice, all in your browser.">
+<meta name="twitter:image" content="https://thepiglab.github.io/bucket/og/bucket-brain-v1.jpg">
+<meta name="twitter:image:alt" content="A head CT in the viewer: on the left a 3D skull with colour-coded brain structures and the traced middle meningeal artery, on the right an axial slice with the same labels.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
 <link rel="preload" href="fonts/ObelMono-VF.woff2" as="font" type="font/woff2" crossorigin>
@@ -51,8 +76,8 @@
         <button data-a="run" title="trace the middle meningeal artery on this scan">trace</button><output></output>
       </div>
       <div class="tool" data-t="ai">
-        <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 16 more structures)"></button><span>whole brain</span>
-        <button data-a="run" title="label M1 and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
+        <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 15 more structures)"></button><span>whole brain</span>
+        <button data-a="run" title="label M1 and 15 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
         <button class="mode" data-a="bmode" hidden></button>
       </div>
       <div class="tool" data-t="cl">
