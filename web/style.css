@@ -340,8 +340,11 @@ body.touch #tools .tool > .opt, body.touch #tools .tool > .sub { line-height: 2;
 /* 2 x 2: the legend is folded behind a chip in the main plane, so it does not cover a small pane */
 #stage.quad:not(.leg) #legend { display: none; }
 #stage.quad #legtab:not([hidden]) { display: block; }
+/* the chip stands on the same line as the tools panel next door; window / level moves beside it */
+#stage.quad #legtab { bottom: 10px; line-height: 1.7; }
+#stage.quad #legtab:not([hidden]) ~ #wl { left: 98px; bottom: 11px; }
 #stage.quad.leg #legend {
-  bottom: 62px; max-height: calc(100% - 116px); overflow-y: auto; padding: 4px 8px; margin-left: -4px;
+  bottom: 42px; max-height: calc(100% - 96px); overflow-y: auto; padding: 4px 8px; margin-left: -4px;
   background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
 }
 .help .q { display: none; }
@@ -386,6 +389,12 @@ body.touch #legend li { line-height: 1.9; }
   :root { --ruler: 44px; }
   #cube { transform: scale(0.72); transform-origin: left bottom; }
   #tools { bottom: 6px; right: 6px; }
+  #stage.quad #legtab { bottom: 6px; }
+  #stage.quad #legtab:not([hidden]) ~ #wl { bottom: 7px; }
+  #stage.quad.leg #legend { bottom: 38px; }
+  body.touch #stage.quad #legtab { line-height: 2.2; }
+  body.touch #stage.quad #legtab:not([hidden]) ~ #wl { bottom: 10px; }
+  body.touch #stage.quad.leg #legend { bottom: 44px; }
   #tools .tab { display: block; }
   #status { white-space: normal; }
   #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line); }
