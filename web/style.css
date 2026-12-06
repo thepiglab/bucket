@@ -232,7 +232,16 @@ header > * { flex: none; }
 #tools .tool > .dot { grid-column: 1; }
 #tools .tool > span, #tools .tool > .nm { grid-column: 2; }
 #tools .tool > [data-a="run"] { grid-column: 3; min-width: 5ch; }
-#tools .tool > output { grid-column: 4; }
+#tools .tool > output { grid-column: 4; cursor: help; }
+#tools #cmp { cursor: help; }
+/* our own tooltip (main.js): shown sooner than the browser's and styled like the panels */
+#tip {
+  position: fixed; left: 0; top: 0; z-index: 20; max-width: 300px; pointer-events: none;
+  padding: 5px 9px; background: #1b1b1e; border: 1px solid #3a3a3e; color: var(--fg);
+  font-size: 11px; line-height: 1.5; white-space: pre-line; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  opacity: 0; visibility: hidden; transition: opacity 0.1s;
+}
+#tip.on { opacity: 1; visibility: visible; }
 #tools .tool > [data-a="dl"], #tools .tool > .ver { grid-column: 5; }
 #tools .ver { display: flex; gap: 7px; }
 #tools .ver button { color: var(--dim); }

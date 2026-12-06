@@ -1104,6 +1104,7 @@ let mmaJson = null;
 const TOOLS = {
   mma: {
     name: "MMA trace",
+    what: "traced artery length",
     prep: async () => {},
     begin: () => viewer.begin_segment_mma(scanName()),
     step: () => viewer.segment_mma_step(),
@@ -1119,7 +1120,8 @@ const TOOLS = {
     },
   },
   ai: {
-    name: "motor cortex (network)",
+    name: "whole brain",
+    what: "motor cortex (M1) volume",
     prep: async () => {
       if (!viewer.has_m1_weights()) await fetchInto(M1_MODEL, "model file", (b) => viewer.set_m1_weights(b));
     },
@@ -1129,6 +1131,7 @@ const TOOLS = {
   },
   cl: {
     name: "motor cortex (classical)",
+    what: "motor cortex (M1) volume",
     prep: async () => viewer.has_m1_classical_template() || fetchInto(M1_CLASSICAL_TPL, "template file", (b) => viewer.set_m1_classical_template(b)),
     begin: () => viewer.begin_segment_m1_classical(),
     step: () => viewer.segment_m1_classical_step(),
@@ -1142,7 +1145,8 @@ function resetTools() {
   for (const row of $("tools").querySelectorAll(".tool")) {
     row.classList.remove("done", "miss");
     const out = row.querySelector("output");
-    if (out) out.textContent = "";
+    out.textContent = out.title = "";
+    delete out.dataset.tip;
     row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
   }
   $("tools").querySelector(".bmodes").hidden = true;
@@ -1181,13 +1185,16 @@ async function runTool(id) {
     state.vis[id] = true;
     if (!state.labels) toggle("labels", true);
     else { applyShow(); invalidate(); }
-    out.textContent = `${res.text} · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    // the row shows a tick; the numbers are in its tooltip, so the panel stays narrow
+    out.textContent = res.ok ? "✓" : "none";
+    out.title = `${res.ok ? `${tool.what}: ${res.text}` : "not found"}\ntook ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
     if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
     const d = viewer.m1_agreement();
     $("cmp").hidden = !(d >= 0 && toolRow("ai").classList.contains("done") && toolRow("cl").classList.contains("done"));
-    $("cmp").textContent = `network vs classical · Dice ${d.toFixed(2)}`;
+    $("cmp").textContent = `Dice ${d.toFixed(2)}`;
+    $("cmp").title = "overlap of the whole-brain M1 and the classical M1 (1 = identical)";
     measureGaps();
     invalidate();
     status(res.note, { hold: 12000 });
@@ -1195,6 +1202,7 @@ async function runTool(id) {
   } catch (err) {
     if (live()) {
       out.textContent = "failed";
+      out.title = String(err.message ?? err);
       row.classList.add("miss");
       status(`${tool.name} failed: ${err.message ?? err}`, { error: true, hold: 8000 });
     }
@@ -1282,6 +1290,34 @@ addEventListener("drop", (e) => {
   $("scan").append(opt);
   load(async () => new Uint8Array(await file.arrayBuffer()), { name: file.name.replace(/\.nii(\.gz)?$/, "") });
 });
+
+// ---- tooltips: every `title` is shown by our own box, sooner than the browser's ----
+{
+  const tip = document.body.appendChild(Object.assign(document.createElement("div"), { id: "tip" }));
+  let timer = 0, cur = null, warm = 0;
+  const hide = () => { clearTimeout(timer); cur = null; if (tip.classList.contains("on")) warm = performance.now(); tip.classList.remove("on"); };
+  const show = (el) => {
+    tip.textContent = el.dataset.tip;
+    tip.classList.add("on");
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const x = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2));
+    const y = r.bottom + 8 + h > innerHeight ? r.top - h - 8 : r.bottom + 8;
+    tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(6, y))}px)`;
+  };
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest?.("[title], [data-tip]");
+    // take the text out of `title`, so the browser's own tooltip never shows
+    if (el?.title) { el.dataset.tip = el.title; el.removeAttribute("title"); if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", el.dataset.tip); }
+    if (el === cur) return;
+    hide();
+    if (!el?.dataset.tip || el.tagName === "SELECT") return;
+    cur = el;
+    // a second tooltip right after the first comes at once
+    timer = setTimeout(() => cur === el && el.isConnected && show(el), performance.now() - warm < 600 ? 0 : 280);
+  });
+  for (const ev of ["pointerdown", "keydown", "wheel", "blur"]) addEventListener(ev, hide, true);
+  document.addEventListener("pointerleave", hide);
+}
 
 layout();
 if (scans.length) loadScan(scans[0]);

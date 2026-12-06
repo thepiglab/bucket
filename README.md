@@ -4,8 +4,7 @@ Head CT viewer in the browser. It labels the motor cortex and 16 more brain stru
 neural network, traces the middle meningeal artery, and measures how close the two come, all
 on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
 
-**Try it: <https://thepiglab.github.io/bucket/>** (published from `main` by
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml); the first scan is a 60 MB download).
+**Try it: <https://thepiglab.github.io/bucket/>**
 
 ![orbit with slice scrubbing, whole-brain labels on](docs/demo.webp)
 
@@ -112,7 +111,7 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | `M` | cycle labels: MMA only / whole brain only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
-| | `trace` / `find` | run that tool; the result and time stay on the row |
+| | `trace` / `find` | run that tool; a tick appears on the row, hover it for the result and the time |
 | | `all` / `eloquent` on the whole brain row (after `find`) | every structure the network found, or only the ones surgery steers around |
 | legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
 | | `run all` | run all three; with both motor cortex results it shows their Dice |
