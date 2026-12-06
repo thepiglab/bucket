@@ -1157,7 +1157,7 @@ async function load(getBytes, scan = {}) {
   // the loading screen covers the stage from the first byte; a scan that fails to arrive
   // leaves the one on screen as it was
   const had = stage.classList.contains("ready");
-  let begun = false;
+  let begun = false, shown = false;
   stage.classList.remove("ready");
   stage.classList.add("loading");
   // "preparing sample" then one, two, three dots, over and over (the span keeps its width)
@@ -1167,7 +1167,7 @@ async function load(getBytes, scan = {}) {
   dots.textContent = "   ";
   progress(0.01);
   try {
-    const bytes = await getBytes((f) => live() && progress(0.4 * f));
+    const bytes = await getBytes((f) => live() && progress(0.85 * f)); // on the web the download is most of the wait
     if (!live()) return;
     begun = true;
     viewer.begin_load(bytes);
@@ -1182,7 +1182,7 @@ async function load(getBytes, scan = {}) {
       await yieldNow();
       if (!live()) return;
       p = viewer.load_step();
-      progress(0.4 + 0.6 * p);
+      progress(0.85 + 0.15 * p);
     }
     const i = viewer.info();
     state.dims = [i[0], i[1], i[2]];
@@ -1190,7 +1190,10 @@ async function load(getBytes, scan = {}) {
     setAxis(state.axis);
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
-    stage.classList.remove("loading");
+    // let the pig finish climbing out before the scan shows
+    $("loader").style.setProperty("--p", 1);
+    shown = true;
+    setTimeout(() => { if (live()) stage.classList.remove("loading"); }, 450);
     readout();
     state.scan = scan;
     for (const b of $("tools").querySelectorAll("button")) b.disabled = false;
@@ -1200,7 +1203,7 @@ async function load(getBytes, scan = {}) {
     if (live() && had && !begun) stage.classList.add("ready");
   } finally {
     clearInterval(dotting);
-    if (live()) stage.classList.remove("loading");
+    if (live() && !shown) stage.classList.remove("loading");
     if (live()) progress(null);
   }
 }
@@ -1446,4 +1449,4 @@ $("tools").classList.toggle("shut", SMALL());
 const first = (TOUCH && SMALL() && scans.find((s) => /ncct/i.test(s.name))) || scans[0];
 if (first) $("scan").value = first.file;
 if (first) loadScan(first);
-else $("msg").textContent = "drop a .nii or .nii.gz file";
+else { stage.classList.remove("loading"); $("msg").textContent = "drop a .nii or .nii.gz file"; }
