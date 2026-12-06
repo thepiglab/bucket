@@ -53,13 +53,13 @@
       <div class="tool" data-t="ai">
         <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 16 more structures)"></button><span>whole brain</span>
         <button data-a="run" title="label M1 and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
-        <span class="ver bmodes" hidden><button data-a="bmode" data-v="all" class="on" title="every structure">all</button><button data-a="bmode" data-v="eloquent" title="only M1, sensory, motor and language cortex, insula, deep grey matter and ventricles">eloquent</button></span>
+        <button class="mode" data-a="bmode" hidden></button>
       </div>
       <div class="tool" data-t="cl">
         <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><span>m1 · classical</span>
         <button data-a="run" title="find the motor cortex by registration, no neural network">find</button><output></output>
+        <output id="cmp" hidden></output>
       </div>
-      <button class="all" data-a="all" title="run all three">run all</button><output id="cmp" hidden></output>
       <div id="gap">
         <button class="dot" data-a="gapvis" title="show / hide the measurement"></button><span>mma ↔ m1</span>
         <button data-a="measure" title="closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot">measure</button>
@@ -67,6 +67,8 @@
       <div id="gaps"></div>
     </div>
     <dl class="help">
+      <dt class="q">planes</dt><dd class="q">drag: window · drag the crosshair to move it · click: put it there</dd>
+      <dt class="q">plane name</dt><dd class="q">click to make it the main plane</dd>
       <dt>space</dt><dd>scrub slice with the cursor</dd>
       <dt>click</dt><dd>lock slice when scrubbing</dd>
       <dt>drag</dt><dd>orbit</dd>
@@ -83,8 +85,6 @@
       <dt>cube</dt><dd>click a face to snap the view</dd>
       <dt>right-click</dt><dd>measure: two dots give mm (esc clears)</dd>
       <dt>drop file</dt><dd>open .nii / .nii.gz</dd>
-      <dt class="q">planes</dt><dd class="q">drag: window · drag the crosshair to move it · click: put it there</dd>
-      <dt class="q">plane name</dt><dd class="q">click to make it the main plane</dd>
     </dl>
     <dl class="help touch">
       <dt>drag</dt><dd>orbit</dd>

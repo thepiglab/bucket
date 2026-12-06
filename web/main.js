@@ -415,7 +415,13 @@ function applyShow() {
   $("legend").classList.toggle("many", rows > 8);
   $("legend").classList.toggle("solo", !!soloIds);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
-  for (const b of $("tools").querySelectorAll('[data-a="bmode"]')) b.classList.toggle("on", b.dataset.v === state.brainMode);
+  // one button for the two modes: it names what is shown, a click flips it
+  const mode = $("tools").querySelector(".mode"), all = state.brainMode === "all";
+  mode.textContent = all ? "all" : "eloquent";
+  mode.title = all
+    ? "showing every structure\nclick: only the eloquent ones (M1, sensory, motor and language cortex, insula, deep grey matter, ventricles)"
+    : "showing only the eloquent structures (M1, sensory, motor and language cortex, insula, deep grey matter, ventricles)\nclick: show every structure";
+  delete mode.dataset.tip;
   drawGaps();
 }
 const labelName = (id) => {
@@ -443,7 +449,7 @@ let mapIds = []; // ids present in the loaded label map
 function setLabelmap(ids) {
   mapIds = ids;
   soloIds = hoverIds = pinIds = null;
-  $("tools").querySelector(".bmodes").hidden = !ids.some(isBrain);
+  $("tools").querySelector(".mode").hidden = !ids.some(isBrain);
   // one legend row per id; the whole-brain structures get one row for both sides
   const rows = new Map();
   for (const id of ids) {
@@ -627,7 +633,8 @@ function measureGaps() {
   }
   if (gapSel && !gaps[gapSel.mode]?.[gapSel.side]) gapSel = null;
   $("gaps").replaceChildren(...GAP_MODES.filter(([mode]) => gaps[mode]).flatMap(([mode, name]) => {
-    const nm = Object.assign(document.createElement("span"), { className: "gm", textContent: name });
+    // a small dot in the colour of the motor cortex result the row measures to
+    const nm = Object.assign(document.createElement("i"), { className: "gm", title: `measured to the ${name} motor cortex` });
     const vals = Object.assign(document.createElement("span"), { className: "gv" });
     nm.dataset.m = vals.dataset.m = mode;
     for (const [side, tag] of GAP_SIDES) {
@@ -831,6 +838,21 @@ function layout() {
   invalidate();
 }
 new ResizeObserver(layout).observe(stage);
+
+// the help list in the 3D view gives way to the tools panel: where the two would meet (a small
+// pane, mostly 2 x 2), the list is cut at the last whole line above the panel
+function fitHelp() {
+  const tools = $("tools").getBoundingClientRect();
+  for (const h of $("v3").querySelectorAll(".help")) {
+    h.style.maxHeight = "";
+    const r = h.getBoundingClientRect();
+    if (!r.height || !tools.height || r.right < tools.left - 8 || r.bottom < tools.top - 8) continue;
+    const line = parseFloat(getComputedStyle(h).lineHeight) || 16;
+    h.style.maxHeight = `${Math.max(0, Math.floor((tools.top - 8 - r.top) / line)) * line}px`;
+  }
+}
+const helpFit = new ResizeObserver(fitHelp);
+for (const el of [$("tools"), $("v3"), ...$("v3").querySelectorAll(".help")]) helpFit.observe(el);
 
 // ---- slice selection ----
 
@@ -1228,7 +1250,7 @@ function resetTools() {
     out.textContent = out.title = "";
     delete out.dataset.tip;
   }
-  $("tools").querySelector(".bmodes").hidden = true;
+  $("tools").querySelector(".mode").hidden = true;
   for (const b of $("tools").querySelectorAll("button:not(.tab)")) b.disabled = true;
   $("cmp").hidden = true;
   gapSel = null;
@@ -1293,19 +1315,10 @@ async function runTool(id) {
   }
 }
 
-async function runAll() {
-  const token = state.load;
-  for (const id of Object.keys(TOOLS)) {
-    if (token !== state.load) return;
-    await runTool(id);
-  }
-}
-
 $("tools").addEventListener("click", (e) => {
   const act = e.target.dataset.a, id = e.target.closest(".tool")?.dataset.t;
   if (act === "tab") $("tools").classList.toggle("shut");
   else if (act === "run") runTool(id);
-  else if (act === "all") runAll();
   else if (act === "measure") measure();
   else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
   else if (act === "gapvis") {
@@ -1313,7 +1326,7 @@ $("tools").addEventListener("click", (e) => {
     else { state.gap = !state.gap; applyShow(); invalidate(); }
   }
   else if (act === "bmode") {
-    state.brainMode = e.target.dataset.v;
+    state.brainMode = state.brainMode === "all" ? "eloquent" : "all";
     state.vis.ai = true;
     if (!state.labels) toggle("labels", true);
     else { applyShow(); readout(); invalidate(); }

@@ -131,9 +131,8 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | `M` | cycle labels: MMA only / whole brain only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
 | | `trace` / `find` | run that tool; a tick appears on the row, hover it for the result and the time |
-| | `all` / `eloquent` on the whole brain row (after `find`) | every structure the network found, or only the ones surgery steers around |
+| | `all` / `eloquent` on the whole brain row | click to flip: every structure the network found, or only the ones surgery steers around |
 | legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
-| | `run all` | run all three; with both motor cortex results it shows their Dice |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
 | | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
 | | drop file | open `.nii` / `.nii.gz` |

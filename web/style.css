@@ -169,7 +169,7 @@ header > * { flex: none; }
 }
 .help dt { color: #8c8c90; }
 .help dd { margin: 0; }
-#v3 .help { left: 12px; }
+#v3 .help { left: 12px; overflow: hidden; }
 #v2 .help { top: 56px; left: 12px; }
 #stage.show-help .help { display: grid; }
 .c.tl { top: 10px; left: 12px; }
@@ -221,11 +221,11 @@ header > * { flex: none; }
 }
 #stage:not(.ready) .o, #stage:not(.ready) #mark, #stage:not(.ready) #fill { visibility: hidden; }
 
-/* tools panel (3D view, top right): one row per tool - dot (show / hide), name, run, result */
+/* tools panel (3D view, bottom right): one row per tool - dot (show / hide), name, run, result */
 #tools {
-  position: absolute; top: 10px; right: 12px; z-index: 2; cursor: default;
+  position: absolute; bottom: 10px; right: 12px; z-index: 2; cursor: default;
   display: grid; grid-template-columns: auto auto auto auto auto; gap: 0 10px; align-items: baseline;
-  padding: 5px 10px 6px; line-height: 1.7; background: rgba(16, 16, 18, 0.78); border: 1px solid var(--line);
+  padding: 5px 10px 6px; line-height: 1.7; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
 }
 #stage:not(.ready) #tools { visibility: hidden; }
 #tools .tool { display: contents; }
@@ -243,11 +243,8 @@ header > * { flex: none; }
   opacity: 0; visibility: hidden; transition: opacity 0.1s;
 }
 #tip.on { opacity: 1; visibility: visible; }
-#tools .tool > .ver { grid-column: 5; }
-#tools .ver { display: flex; gap: 7px; }
-#tools .ver button { color: var(--dim); }
-#tools .ver button.on { color: var(--fg); }
-#tools .ver button:not(:disabled):hover { color: var(--accent); }
+#tools .tool > .mode { grid-column: 5; color: var(--fg); }
+#tools .tool > .mode:hover { color: var(--accent); }
 #tools .tool > span { color: var(--dim); }
 #tools output { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tools .tool.miss output { color: #f0a8a0; }
@@ -262,9 +259,8 @@ header > * { flex: none; }
 #tools [data-t="mma"] { --c: #40ebd9; }
 #tools [data-t="ai"] { --c: #ff5c8a; }
 #tools [data-t="cl"] { --c: #ffb347; }
-#tools .ver[hidden] { display: none; }
-#tools .all { grid-column: 2 / 4; margin-top: 2px; white-space: nowrap; }
-#tools #cmp { grid-column: 4 / -1; margin-top: 2px; color: var(--dim); white-space: nowrap; }
+#tools .mode[hidden] { display: none; }
+#tools #cmp { grid-column: 5; color: var(--dim); white-space: nowrap; }
 /* closest approach of the artery to the motor cortex: a header row, then one row per method */
 #tools #gap, #tools #gaps { display: contents; --c: #ffdb38; }
 #tools #gap > * { white-space: nowrap; }
@@ -273,8 +269,9 @@ header > * { flex: none; }
 #tools #gap:not(.off).done > span { color: var(--fg); }
 #tools #gap > button[data-a="measure"] { grid-column: 3 / -1; }
 #tools #gap::before { content: ""; grid-column: 1 / -1; margin: 5px 0 3px; border-top: 1px solid var(--line); }
-#tools #gaps .gm { grid-column: 2; color: var(--dim); white-space: nowrap; }
-#tools #gaps .gv { grid-column: 3 / -1; display: flex; gap: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tools #gaps .gm { grid-column: 1; width: 5px; height: 5px; align-self: center; justify-self: center; border-radius: 50%; background: #ff5c8a; cursor: help; }
+#tools #gaps .gm[data-m="cl"] { background: #ffb347; }
+#tools #gaps .gv { grid-column: 2 / -1; display: flex; gap: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tools #gaps .gv button { color: var(--fg); }
 #tools #gaps .gv button:hover, #tools #gaps .gv button.sel { color: var(--c); }
 #tools #gaps .off { opacity: 0.45; }
@@ -351,9 +348,9 @@ body.touch #legend li { line-height: 1.9; }
   #meta { display: none; }
   :root { --ruler: 44px; }
   #cube { transform: scale(0.72); transform-origin: left bottom; }
-  #tools { top: 6px; right: 6px; }
+  #tools { bottom: 6px; right: 6px; }
   #tools .tab { display: block; }
-  #status, #stage.show-help #status { top: auto; bottom: 8px; left: 100px; max-width: calc(100% - 108px); white-space: normal; }
+  #status { white-space: normal; }
   #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(0, 0, 0, 0.7); }
   #tools.shut { padding: 0 10px; }
   #tools.shut > :not(.tab), #tools.shut #gap, #tools.shut #gaps { display: none; }
