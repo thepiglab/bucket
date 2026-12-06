@@ -178,7 +178,7 @@ function bindPane(el, ax, main) {
       // a click keeps the structure under it shown, as a click on its legend row; more clicks add
       // others, a click on a kept one drops it. In 2 x 2 the click also moves the crosshair there
       const p = probe(e), id = p[4] && state.labels && shown(p[4]) ? p[4] : 0;
-      if (id) pinLegend([id]);
+      if (id) { pinLegend([id]); revealRow(id); }
       if (state.quad && !e.shiftKey) moveCross(p, ax());
     }
     drag = null;
@@ -431,8 +431,6 @@ function applyShow() {
     rows += any;
   }
   $("legend").classList.toggle("many", rows > 8);
-  // a structure picked on a plane: bring its row into view in a long legend
-  if (soloIds && !$("legend").matches(":hover")) $("legend").querySelector("li.on")?.scrollIntoView({ block: "nearest" });
   $("legend").classList.toggle("solo", !!soloIds);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
   // two choices under the whole brain row, each with its options side by side: the one in use is bright
@@ -550,8 +548,20 @@ function hoverLabel(id) {
   if (String(ids) === String(hoverIds)) return;
   hoverIds = ids;
   setSolo();
+  if (id) revealRow(id);
 }
-$("legend").addEventListener("pointerover", (e) => { hoverIds = legendIds(e); setSolo(); });
+// a finger has no hover: a touch on a row (or the start of a scroll) must not flash it alone
+$("legend").addEventListener("pointerover", (e) => { if (e.pointerType !== "touch") { hoverIds = legendIds(e); setSolo(); } });
+// a structure picked on a plane: bring its row into view in a long legend (never after a tap
+// in the legend itself, where the list moving under the finger would make the next tap miss)
+function revealRow(id) {
+  const li = $("legend").querySelector(`i[data-id="${id}"]`)?.closest("li");
+  const box = $("legend");
+  if (!li || box.scrollHeight <= box.clientHeight) return;
+  const r = li.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top + 4;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 4;
+}
 $("legend").addEventListener("pointerleave", () => { hoverIds = null; setSolo(); });
 $("legend").addEventListener("click", (e) => { const ids = legendIds(e); if (ids) pinLegend(ids); });
 $("legend").addEventListener("pointerdown", (e) => e.stopPropagation()); // not a window / level drag
