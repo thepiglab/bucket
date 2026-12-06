@@ -327,7 +327,9 @@ header > * { flex: none; }
    A phone is meant to be held sideways: 3D and slice side by side, the header one swipeable
    line, tools and legend folded behind a tab. Upright, the two views stack and the ruler
    runs down the right edge, under the thumb. */
-.help.touch, #tools .tab, #legtab { display: none; }
+#tools .tab, #legtab { display: none; }
+/* two help lists per view: keys and mouse, or gestures on a touch screen; only one shows */
+body:not(.touch) #stage .help.touch { display: none; }
 body.touch #stage.show-help .help:not(.touch) { display: none; }
 body.touch #stage.show-help .help.touch { display: grid; }
 body.touch #scrub { display: none; }
