@@ -1160,6 +1160,11 @@ async function load(getBytes, scan = {}) {
   let begun = false;
   stage.classList.remove("ready");
   stage.classList.add("loading");
+  // "preparing sample" then one, two, three dots, over and over (the span keeps its width)
+  const dots = $("loader").querySelector(".dots");
+  let tick = 0;
+  const dotting = setInterval(() => { dots.textContent = ".".repeat(++tick % 4).padEnd(3); }, 350);
+  dots.textContent = "   ";
   progress(0.01);
   try {
     const bytes = await getBytes((f) => live() && progress(0.4 * f));
@@ -1194,6 +1199,7 @@ async function load(getBytes, scan = {}) {
     if (live()) $("msg").textContent = String(err.message ?? err);
     if (live() && had && !begun) stage.classList.add("ready");
   } finally {
+    clearInterval(dotting);
     if (live()) stage.classList.remove("loading");
     if (live()) progress(null);
   }
