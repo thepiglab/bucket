@@ -190,6 +190,8 @@ header > * { flex: none; }
 #legend.many {
   display: grid; grid-template-columns: auto auto; gap: 0 16px; pointer-events: auto;
   padding: 4px 8px; margin-left: -8px; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
+  /* the 101-class network has some fifty rows: the list scrolls instead of covering the slice */
+  max-height: min(42%, 300px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a3e transparent;
 }
 #status {
   position: absolute; left: 12px; top: 10px; z-index: 2; max-width: calc(100% - 24px);
@@ -239,7 +241,7 @@ header > * { flex: none; }
 /* tools panel (3D view, bottom right): one row per tool - dot (show / hide), name, run, result */
 #tools {
   position: absolute; bottom: 10px; right: 12px; z-index: 2; cursor: default;
-  display: grid; grid-template-columns: auto auto auto auto auto; gap: 0 10px; align-items: baseline;
+  display: grid; grid-template-columns: auto auto auto auto auto auto; gap: 0 10px; align-items: baseline;
   padding: 5px 10px 6px; line-height: 1.7; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
 }
 #stage:not(.ready) #tools { visibility: hidden; }
@@ -275,6 +277,7 @@ header > * { flex: none; }
 #tools [data-t="ai"] { --c: #ff5c8a; }
 #tools [data-t="cl"] { --c: #ffb347; }
 #tools .mode[hidden] { display: none; }
+#tools .tool > .net { grid-column: 6; }
 #tools #cmp { grid-column: 5; color: var(--dim); white-space: nowrap; }
 /* closest approach of the artery to the motor cortex: a header row, then one row per method */
 #tools #gap, #tools #gaps { display: contents; --c: #ffdb38; }

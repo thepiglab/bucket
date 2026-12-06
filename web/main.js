@@ -239,7 +239,7 @@ function placeCross() {
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", model: "33", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
   level: 40, width: 80,
   load: 0,
 };
@@ -360,10 +360,10 @@ const lut = new Uint8Array(1024);
     const h = (id * 137.5) % 360, f = (n) => { const k = (n + h / 60) % 6; return 255 * (1 - 0.75 * Math.max(0, Math.min(k, 4 - k, 1))); };
     lut.set([f(5), f(3), f(1), 255], 4 * id);
   }
-  for (const row of Array.isArray(rows) ? rows : []) {
+  for (const [ord, row] of (Array.isArray(rows) ? rows : []).entries()) {
     const m = /^#([0-9a-f]{6})$/i.exec(row.color ?? "");
     if (!(row.id > 0 && row.id < 256) || !m) continue;
-    table.set(row.id, row);
+    table.set(row.id, { ...row, ord }); // the file's order is the legend's order
     lut.set([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), 4 * row.id);
     if (typeof row.alpha === "number") lut[4 * row.id + 3] = Math.max(0, Math.min(255, row.alpha));
   }
@@ -383,16 +383,22 @@ const gapShown = (mode) => state.labels && state.gap && state.vis.mma && state.v
 const gapList = () => GAP_MODES.flatMap(([mode, name]) => GAP_SIDES.filter(([side]) => gaps[mode]?.[side]).map(([side, tag]) => ({ mode, name, side, tag, s: gaps[mode][side] })));
 // Which results are drawn. Each tool owns label ids: the MMA tracer 1, 2 (and the stored
 // groove maps 5, 6), the network motor cortex 3, 4, the classical one 7, 8; 9, 10 are voxels
-// both motor cortex methods marked; 11..38 are whole-brain structures from 33-class models.
+// both motor cortex methods marked; 11..38 are the whole-brain structures of the 33-class
+// network, 39..134 those of the 101-class one.
 // `state.labels` is the master switch (key M).
 // The whole brain row shows either every structure or only the ones a surgeon steers around.
+const MODELS = {
+  33: { classes: 33, file: "models/m1_unet3d_f16.bin", name: "PIGMENT-33", what: "M1 and 15 more brain structures", size: "9.5 M weights, 18 MB" },
+  101: { classes: 101, file: "models/pigment101_f16.bin", name: "PIGMENT-101", what: "M1 and 50 more brain structures", size: "9.5 M weights, 18 MB" },
+};
 const ELOQUENT_IDS = new Set([11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 31, 32, 33, 34]);
 // Structures that wrap the others (CSF around the brain, white matter; "wrap" in labels.json)
 // are drawn on cut surfaces only: inside the 3D volume they would hide everything else.
 const wraps = (id) => !!table.get(id)?.wrap;
-const isBrain = (id) => id >= 11 && id <= 38;
-const owners = (id) => (id <= 2 || id === 5 || id === 6 ? ["mma"] : id <= 4 ? ["ai"] : id <= 8 ? ["cl"] : id <= 10 ? ["ai", "cl"] : id <= 38 ? ["ai"] : null);
-const shown = (id) => (owners(id)?.some((t) => state.vis[t]) ?? true) && (!isBrain(id) || state.brainMode === "all" || ELOQUENT_IDS.has(id));
+const isBrain = (id) => id >= 11 && id <= 134;
+const eloquent = (id) => ELOQUENT_IDS.has(id) || !!table.get(id)?.eloquent;
+const owners = (id) => (id <= 2 || id === 5 || id === 6 ? ["mma"] : id <= 4 ? ["ai"] : id <= 8 ? ["cl"] : id <= 10 ? ["ai", "cl"] : id <= 134 ? ["ai"] : null);
+const shown = (id) => (owners(id)?.some((t) => state.vis[t]) ?? true) && (!isBrain(id) || state.brainMode === "all" || eloquent(id));
 const linesShown = () => state.vis.mma && soloMma();
 function applyShow() {
   const masked = lut.slice();
@@ -426,12 +432,20 @@ function applyShow() {
     rows += any;
   }
   $("legend").classList.toggle("many", rows > 8);
+  // a structure picked on a plane: bring its row into view in a long legend
+  if (soloIds && !$("legend").matches(":hover")) $("legend").querySelector("li.on")?.scrollIntoView({ block: "nearest" });
   $("legend").classList.toggle("solo", !!soloIds);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
   // one button for the two modes: it names what is shown, a click flips it
   const mode = $("tools").querySelector(".mode"), all = state.brainMode === "all";
   mode.textContent = all ? "all" : "eloquent";
-  const elo = "eloquent cortex (motor, sensory, language) with the insula, deep grey matter and lateral ventricles";
+  const elo = mapIds.some((id) => id > 38)
+    ? "eloquent cortex (motor, sensory, language, vision, hearing) with the insula, deep grey matter, brainstem and lateral ventricles"
+    : "eloquent cortex (motor, sensory, language) with the insula, deep grey matter and lateral ventricles";
+  const net = MODELS[state.model], other = MODELS[state.model === "33" ? "101" : "33"], pick = $("tools").querySelector(".net");
+  pick.textContent = state.model;
+  pick.title = `network: ${net.name}, ${net.what} (${net.size})\nclick: run ${other.name}, ${other.what} (${other.size})`;
+  $("tools").querySelector('[data-t="ai"] [data-a="run"]').title = `label ${net.what} with the neural network ${net.name} (${net.size})`;
   mode.title = all ? `showing every structure\nclick: only ${elo}` : `showing only ${elo}\nclick: every structure`;
   delete mode.dataset.tip;
   drawGaps();
@@ -468,8 +482,9 @@ function setLabelmap(ids) {
     const key = isBrain(id) ? table.get(id)?.abbrev ?? id : id;
     rows.set(key, [...(rows.get(key) ?? []), id]);
   }
-  const last = (g) => +wraps(g[0]); // the wrapping structures go to the end of the legend
-  $("legend").replaceChildren(...[...rows.values()].sort((a, b) => last(a) - last(b)).map((group) => {
+  // in the label table's order, the wrapping structures at the end
+  const rank = (g) => 1000 * wraps(g[0]) + (table.get(g[0])?.ord ?? g[0]);
+  $("legend").replaceChildren(...[...rows.values()].sort((a, b) => rank(a) - rank(b)).map((group) => {
     const li = document.createElement("li"), box = document.createElement("span");
     for (const id of group) {
       const sw = document.createElement("i");
@@ -534,6 +549,8 @@ $("legend").addEventListener("pointerover", (e) => { hoverIds = legendIds(e); se
 $("legend").addEventListener("pointerleave", () => { hoverIds = null; setSolo(); });
 $("legend").addEventListener("click", (e) => { const ids = legendIds(e); if (ids) pinLegend(ids, e.shiftKey); });
 $("legend").addEventListener("pointerdown", (e) => e.stopPropagation()); // not a window / level drag
+// a long legend scrolls under the wheel instead of stepping slices
+$("legend").addEventListener("wheel", (e) => { if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) e.stopPropagation(); });
 
 function labelState() {
   $("legend").hidden = !state.labels;
@@ -1273,8 +1290,7 @@ async function loadLabels(scan, live = () => true) {
 // ---- tools panel: the MMA tracer and the two motor cortex finders (Rust/WASM) ----
 // One row per tool: a dot that shows / hides its result, a run button and the last result.
 
-// Motor cortex & whole-brain networks, oldest first; the last shipped one is the default. Pick one in the tools panel.
-const M1_MODEL = new URL("models/m1_unet3d_f16.bin", location.href).href;
+// The two whole-brain networks; the `33` / `101` button on the whole brain row switches.
 const M1_CLASSICAL_TPL = new URL("models/m1_classical_tpl.bin", location.href).href;
 const scanName = () => state.scan?.name || $("scan").selectedOptions[0]?.textContent || "scan";
 const volumes = ([l, r, cut]) => ({
@@ -1310,7 +1326,8 @@ const TOOLS = {
     name: "whole brain",
     what: "motor cortex (M1) volume",
     prep: async () => {
-      if (!viewer.has_m1_weights()) await fetchInto(M1_MODEL, "model file", (b) => viewer.set_m1_weights(b));
+      const net = MODELS[state.model];
+      if (viewer.m1_classes() !== net.classes) await fetchInto(new URL(net.file, location.href).href, "model file", (b) => viewer.set_m1_weights(b));
     },
     begin: () => viewer.begin_segment_m1(false),
     step: () => viewer.segment_m1_step(),
@@ -1409,6 +1426,12 @@ $("tools").addEventListener("click", (e) => {
   else if (act === "gapvis") {
     if (!state.labels) { state.gap = true; toggle("labels", true); }
     else { state.gap = !state.gap; applyShow(); invalidate(); }
+  }
+  else if (act === "net") {
+    if (toolBusy) return;
+    state.model = state.model === "33" ? "101" : "33";
+    applyShow();
+    runTool("ai");
   }
   else if (act === "bmode") {
     state.brainMode = state.brainMode === "all" ? "eloquent" : "all";

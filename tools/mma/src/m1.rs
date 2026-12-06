@@ -1742,7 +1742,7 @@ impl Vm {
         let t = self.cur;
         let out_dims = w.dims;
         let out_n = out_dims[0] * out_dims[1] * out_dims[2];
-        let merge_m1 = w.n_cls == 33 || w.n_cls == 7; // v9: M1_full = M1_post(1/2) + M1_ant(3/4)
+        let merge_m1 = w.n_cls == 33 || w.n_cls == 7 || w.n_cls == 101; // v9/PIGMENT-101: M1_full = M1_post(1/2) + M1_ant(3/4)
 
         let mut argmax = vec![0u8; out_n];
         let mut m1_l = vec![0.0f32; out_n];
@@ -1765,7 +1765,7 @@ impl Vm {
 
             // Process 2 full-resolution X slices (one half-res hx) at a time in parallel!
             let yz2 = 2 * ny * nz;
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(feature = "parallel")]
             {
                 use rayon::prelude::*;
                 argmax.par_chunks_mut(yz2)
@@ -1781,7 +1781,7 @@ impl Vm {
                         );
                     });
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "parallel"))]
             {
                 for x in 0..hx {
                     let off = x * yz2;
@@ -2152,12 +2152,14 @@ pub fn refine_m1_fullres(
     Ok((out, M1Stats { left_cm3: cnt_l as f64 * vox_cm3, right_cm3: cnt_r as f64 * vox_cm3, vertex_cut: ic.vertex_cut() }))
 }
 
-/// Label ID offset for the 28 non-M1 whole-brain structures (`cls 5..=32` -> IDs `11..=38`),
-/// keeping legacy viewer IDs `1..=10` (MMA, M1 network, MMA groove, M1 classical, M1 both) intact.
+/// Label ID offset for non-M1 whole-brain structures (`cls 5..=32` -> IDs `11..=38` for 33-class;
+/// `cls 5..=100` -> IDs `11..=106` for 101-class PIGMENT-101), keeping legacy viewer IDs `1..=10`
+/// (MMA, M1 network, MMA groove, M1 classical, M1 both) intact.
 pub const WHOLEBRAIN_ID_OFFSET: u8 = 6;
 
-/// Project 33-class master-grid `argmax` (classes `5..=32` -> label IDs `11..=38`) onto the
-/// native scan grid inside the intracranial box, gated to intracranial non-bone/non-air HU
+/// Project multi-class whole-brain master-grid `argmax` (`cls >= 5` -> label IDs `c + 6`,
+/// e.g. `5..=32 -> 11..=38` for 33-class and `5..=100 -> 11..=106` for 101-class PIGMENT-101)
+/// onto the native scan grid inside the intracranial box, gated to intracranial non-bone/non-air HU
 /// (`-40 < HU < 220`), without ever overwriting already-refined M1 (`out[gi] != 0`) voxels.
 pub fn project_wholebrain_fullres(
     vol: &dyn VolumeGrid,
@@ -2229,7 +2231,7 @@ pub fn project_wholebrain_fullres(
                     let gi = if fortran_order { (gz * ny + gy) * nx + gx } else { (gx * ny + gy) * nz + gz };
                     if out[gi] == 0 {
                         let c = argmax[((fx as usize) * by + (fy as usize)) * bz + (fz as usize)];
-                        if (5..=32).contains(&c) {
+                        if (5..=(u8::MAX - WHOLEBRAIN_ID_OFFSET)).contains(&c) {
                             let hu = vol.get_f32(gx, gy, gz);
                             if hu > -40.0 && hu < 220.0 {
                                 out[gi] = c + WHOLEBRAIN_ID_OFFSET;
@@ -2780,6 +2782,70 @@ mod tests {
             assert_eq!(out[1], 0, "bone must be gated out");
             assert_eq!(out[2], 3, "existing M1 must not be overwritten");
             assert_eq!(out[3], 19, "brain tissue voxel must get cls + 6");
+
+            // Also verify 101-class PIGMENT-101 class IDs (cls 5..=100 -> label IDs 11..=106)
+            let mut argmax101 = vec![100u8; bx * by * bz]; // cls 100 -> 106
+            argmax101[0] = 68; // cls 68 -> 74
+            let mut out101 = vec![0u8; 64];
+            out101[2] = 4; // existing M1_R must stay 4
+            project_wholebrain_fullres(&grid, &ic, &argmax101, &mut out101, true).unwrap();
+            assert_eq!(out101[0], 0, "101-cls air must be gated out");
+            assert_eq!(out101[1], 0, "101-cls bone must be gated out");
+            assert_eq!(out101[2], 4, "101-cls existing M1_R must not be overwritten");
+            assert_eq!(out101[3], 106, "101-cls cls 100 must map to 106");
+        }
+
+        // 7. Streaming [Op::Pw, Op::D2s] + 101-class PIGMENT-101 softmax & merge_m1 exact parity
+        {
+            let dims = [16, 16, 16];
+            let hdims = [8, 8, 8];
+            let c_in = 8;
+            let n_cls = 101;
+            let hv = hdims[0] * hdims[1] * hdims[2];
+            let ov = dims[0] * dims[1] * dims[2];
+            let inp = mk(c_in * hv, 101);
+            let pw_w = mk((n_cls * 8) * c_in, 102);
+            let pw_b = mk(n_cls * 8, 103);
+            let weights = M1Weights {
+                dims,
+                n_cls,
+                in_ch: c_in,
+                gm_ch: false,
+                ops: vec![
+                    Op::Pw { c_in, c_out: n_cls * 8, act: 0, w: pw_w.clone(), b: pw_b.clone() },
+                    Op::D2s,
+                ],
+            };
+            let mut vm = Vm::new_with_dims(inp.clone(), c_in, hdims);
+            while !vm.done(&weights) {
+                vm.step(&weights).unwrap();
+            }
+            let got = vm.into_multiclass(&weights).unwrap();
+            assert_eq!(got.n_cls, 101);
+
+            let t0 = Tensor { c: c_in, dims: hdims, data: inp };
+            let t1 = conv1(&t0, n_cls * 8, &pw_w, &pw_b, 0);
+            let t2 = depth_to_space(&t1);
+            let mut max_d = 0.0f32;
+            let mut max_b = 0.0f32;
+            for i in 0..ov {
+                let mut mx = f32::NEG_INFINITY;
+                let mut best_c = 0usize;
+                for c in 0..n_cls {
+                    let v = t2.data[c * ov + i];
+                    if v > mx { mx = v; best_c = c; }
+                }
+                let mut sm = 0.0f32;
+                for c in 0..n_cls { sm += (t2.data[c * ov + i] - mx).exp(); }
+                let p1 = (t2.data[ov + i] - mx).exp() / sm;
+                let p2 = (t2.data[2 * ov + i] - mx).exp() / sm;
+                let p3 = (t2.data[3 * ov + i] - mx).exp() / sm;
+                let p4 = (t2.data[4 * ov + i] - mx).exp() / sm;
+                assert_eq!(got.argmax[i] as usize, best_c, "101-cls argmax mismatch at voxel {i}");
+                max_d = max_d.max((got.m1_l[i] - (p1 + p3)).abs()).max((got.m1_r[i] - (p2 + p4)).abs());
+                max_b = max_b.max((got.ba4_l[i] - p1).abs()).max((got.ba4_r[i] - p2).abs());
+            }
+            assert!(max_d < 1e-6 && max_b < 1e-6, "streaming 101-cls parity max_d={max_d} max_b={max_b}");
         }
     }
 }

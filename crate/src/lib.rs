@@ -550,6 +550,11 @@ impl Viewer {
         self.m1_weights.is_some()
     }
 
+    /// Number of classes of the loaded network (33 or 101); 0 with none loaded.
+    pub fn m1_classes(&self) -> u32 {
+        self.m1_weights.as_ref().map_or(0, |w| w.n_cls as u32)
+    }
+
     /// Begin motor cortex segmentation of the loaded scan. `tta` also runs the mirrored scan
     /// and averages (slower, slightly steadier). Drive it with `segment_m1_step()`.
     pub fn begin_segment_m1(&mut self, tta: bool) -> Result<(), JsValue> {
@@ -597,15 +602,24 @@ impl Viewer {
         }
         if p >= 1.0 {
             let mut session = self.m1_session.take().unwrap();
-            if let Some((mask, stats)) = session.take_result() {
+            if let Some((mut mask, stats)) = session.take_result() {
                 self.m1_cm3 = [stats.left_cm3 as f32, stats.right_cm3 as f32, if stats.vertex_cut { 1.0 } else { 0.0 }];
+                // the 101-class network's structures get their own ids (39..=134), after the
+                // 33-class ones (11..=38), so one label table names both
+                if self.m1_weights.as_ref().is_some_and(|w| w.n_cls == 101) {
+                    for m in &mut mask {
+                        if *m >= 11 {
+                            *m += 28;
+                        }
+                    }
+                }
                 let mut ids = if self.label_ids.len() == mask.len() {
                     let mut prev = std::mem::take(&mut self.label_ids);
-                    // drop the previous network result (M1 3/4 + whole-brain 11..=38);
+                    // drop the previous network result (M1 3/4 + whole-brain 11..=255);
                     // where both methods agreed (9 / 10) the classical result (7 / 8) stays
                     for v in &mut prev {
                         match *v {
-                            3 | 4 | 11..=38 => *v = 0,
+                            3 | 4 | 11..=255 => *v = 0,
                             9 | 10 => *v -= 2,
                             _ => {}
                         }
@@ -737,7 +751,7 @@ impl Viewer {
                 for (dst, &m) in ids.iter_mut().zip(&mask) {
                     if m != 0 {
                         match *dst {
-                            0 | 11..=38 => *dst = m + 4,
+                            0 | 11..=255 => *dst = m + 4,
                             3 | 4 => *dst += 6,
                             _ => {}
                         }

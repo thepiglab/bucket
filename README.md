@@ -200,11 +200,23 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
 | 11 to 38 | 15 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
+| 39 to 134 | the 50 structures of the finer network (second list below), L / R | one hue per structure | after a run in the viewer | the `33` / `101` button on the `whole brain` row |
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
-The network labels the whole brain in one run, left and right separately except where noted.
+There are two whole-brain networks, the same size (9.5 M weights, 18 MB) and the same speed.
+The button at the end of the `whole brain` row names the one in use and a click runs the other:
+
+- `33` (PIGMENT-33, the default, 33 classes): M1 and the 15 structures in the first table.
+- `101` (PIGMENT-101, 101 classes): M1 and the 50 structures in the second table. It splits what
+  `33` lumps together: every cortical gyrus of the Desikan-Killiany atlas, each deep nucleus,
+  the four ventricles, and the brainstem apart from the cerebellum. It is an early checkpoint
+  of a network that is still training.
+
+Each network labels the whole brain in one run, left and right separately except where noted.
 The names in the first column are the ones in the legend.
+
+Structures labelled by `33`:
 
 | legend | ids (L / R) | what it is |
 |---|---|---|
@@ -225,6 +237,63 @@ The names in the first column are the ones in the legend.
 | CSF | 37 | Cerebrospinal fluid around the brain plus the 3rd and 4th ventricles, one label for both sides. |
 | Brainstem/Cb | 38 | Brainstem and cerebellum, one label. Breathing, alertness and the cranial nerves; the cerebellum coordinates movement. |
 
+Structures labelled by `101`, in legend order. The third column is the `33` structure that
+holds the same tissue. The right-hand id is missing where one label covers both sides.
+
+| legend (`101`) | ids (L / R) | in `33` it is part of | what it is |
+|---|---|---|---|
+| M1 | 3 / 4 | M1 | Precentral gyrus, the primary motor cortex. |
+| S1 | 39 / 40 | S1 | Postcentral gyrus, the primary somatosensory cortex. |
+| Paracentral | 101 / 102 | Paracentral | Motor and sensory areas for the leg and foot, on the inner face of the hemisphere. |
+| Sup frontal | 119 / 120 | SMA | Superior frontal gyrus, including the supplementary motor area. |
+| Caud mid frontal | 75 / 76 | cMFG | Premotor cortex in front of M1, with the frontal eye field. |
+| Pars operc | 103 / 104 | Broca | Back part of Broca's area on the dominant side: speech production. |
+| Pars triang | 107 / 108 | Broca | Front part of Broca's area on the dominant side. |
+| Pars orbit | 105 / 106 | Frontal | Lowest part of the inferior frontal gyrus; language meaning. |
+| Rost mid frontal | 117 / 118 | Frontal | Dorsolateral prefrontal cortex: working memory and planning. |
+| Lat orbitofrontal | 91 / 92 | Frontal | Underside of the frontal lobe, outer part: weighing reward and punishment. |
+| Med orbitofrontal | 95 / 96 | Frontal | Underside of the frontal lobe, inner part: value and decision making. |
+| Frontal pole | 127 / 128 | Frontal | Front tip of the frontal lobe: long-range planning. |
+| Supramarginal | 125 / 126 | Wernicke | Around the end of the lateral sulcus: speech sounds and touch. |
+| Inf parietal | 83 / 84 | Wernicke | Mostly the angular gyrus: reading, numbers and attention. |
+| Sup parietal | 121 / 122 | SPL | Combines vision and touch to guide reaching. |
+| Precuneus | 113 / 114 | SPL | Inner face of the parietal lobe: spatial imagery and self-awareness. |
+| Sup temporal | 123 / 124 | Wernicke | Holds the auditory association cortex and, at the back on the dominant side, Wernicke's area. |
+| Heschl | 131 / 132 | Temp/Occ | Transverse temporal gyrus, the primary auditory cortex. |
+| Banks STS | 71 / 72 | Temp/Occ | Banks of the superior temporal sulcus: voices, faces and gaze. |
+| Mid temporal | 97 / 98 | Temp/Occ | Word meaning and visual motion. |
+| Inf temporal | 85 / 86 | Temp/Occ | Recognising objects. |
+| Fusiform | 81 / 82 | Temp/Occ | Underside of the temporal lobe: faces and written words. |
+| Temporal pole | 129 / 130 | Temp/Occ | Front tip of the temporal lobe: names and social knowledge. |
+| Entorhinal | 79 / 80 | Temp/Occ | Gateway between the cortex and the hippocampus; memory. |
+| Parahippocampal | 99 / 100 | Temp/Occ | Around the hippocampus: memory for places and scenes. |
+| V1 | 109 / 110 | Temp/Occ | Pericalcarine cortex, the primary visual cortex. |
+| Cuneus | 77 / 78 | Temp/Occ | Above the calcarine sulcus: the lower half of the visual field. |
+| Lingual | 93 / 94 | Temp/Occ | Below the calcarine sulcus: the upper half of the visual field. |
+| Lat occipital | 89 / 90 | Temp/Occ | Outer face of the occipital lobe: shapes and objects. |
+| Rost ant cingulate | 115 / 116 | Frontal | Front of the cingulate gyrus: emotion and mood. |
+| Caud ant cingulate | 73 / 74 | Frontal | Middle of the cingulate gyrus: effort, conflict and pain. |
+| Post cingulate | 111 / 112 | Frontal | Back of the cingulate gyrus, a hub of the resting brain. |
+| Isthmus cingulate | 87 / 88 | Frontal | Narrow strip joining the cingulate to the parahippocampal gyrus. |
+| Insula | 133 / 134 | Insula | Cortex folded inside the lateral sulcus: taste, inner body sensations, speech planning. |
+| Thalamus | 48 / 49 | Deep GM | Relay for nearly all sensation and for movement loops. |
+| Caudate | 50 / 51 | Deep GM | Basal ganglia: choosing and learning actions. |
+| Putamen | 52 / 53 | Deep GM | Basal ganglia: the motor part of the striatum. |
+| Pallidum | 54 / 55 | Deep GM | Globus pallidus, the output of the basal ganglia. |
+| Hippocampus | 56 / 57 | Deep GM | Forms new memories. |
+| Amygdala | 58 / 59 | Deep GM | Fear and emotional memory. |
+| Accumbens | 60 / 61 | not labelled | Nucleus accumbens: reward and motivation. |
+| Ventral DC | 62 / 63 | not labelled | Ventral diencephalon: hypothalamus, subthalamic nucleus and nearby nuclei. |
+| Lat ventricle | 41 / 42 | Lat Vent | Fluid-filled cavity inside each hemisphere. |
+| Temporal horn | 43 / 44 | Lat Vent | The lateral ventricle's extension into the temporal lobe. |
+| 3rd ventricle | 45 | CSF | Midline cavity between the two thalami. |
+| 4th ventricle | 46 | CSF | Cavity between the brainstem and the cerebellum. |
+| Brainstem | 64 | Brainstem/Cb | Midbrain, pons and medulla: breathing, alertness, cranial nerves. |
+| Cerebellum | 67 / 68 | Brainstem/Cb | Cerebellar cortex: coordination and balance. |
+| Cerebellar WM | 65 / 66 | Brainstem/Cb | White matter and deep nuclei of the cerebellum. |
+| White matter | 69 / 70 | White Matter | Cerebral white matter, the fibre tracts between cortical areas. |
+| CSF | 47 | CSF | Fluid in the subarachnoid space around the brain. |
+
 The `whole brain` row in the tools panel runs the network; its dot shows or hides the result (M1 included).
 The button at the end of the row switches between two sets:
 
@@ -237,6 +306,9 @@ movement, sensation, language and vision (the Spetzler–Martin grading of brain
 example). Our set is close to that, not the same: the lateral ventricles are in it as a landmark,
 not because they are eloquent, and the visual cortex and brainstem are left out because the network
 lumps them into larger classes (Temp/Occ, Brainstem/Cb) that are mostly not eloquent.
+With `101` those are separate, so its `eloquent` set adds the primary visual cortex (V1), the
+primary auditory cortex (Heschl) and the brainstem, and keeps each deep nucleus and both parts
+of the lateral ventricle.
 
 ![Hovering a structure in the slice leaves it alone in every view](docs/hover.webp)
 
@@ -244,7 +316,8 @@ Hovering a structure in a plane shows only it, a click keeps it, and a second cl
 
 White matter and the fluid around the brain wrap everything else, so they are drawn on cut
 surfaces only (the slices and the cap of the 3D cut), not inside the 3D volume, and they come
-last in the legend. Hover or click their legend row to see them in 3D as well.
+last in the legend. Hover or click their legend row to see them in 3D as well. With `101` the
+cerebellar white matter is treated the same way, and the legend, some fifty rows, scrolls.
 
 | scan | MMA tree, L / R | M1 (NCCT slices) |
 |---|---|---|
@@ -341,7 +414,7 @@ on the CT scans themselves; the network never saw those labels.
 | run | command | output |
 |---|---|---|
 | in the browser | load or drop a scan, click `find` in the tools panel | label ids 3 / 4 on the scan, volumes on its row in the panel |
-| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right); add `--whole-brain` for the other structures (ids 11 to 38) |
+| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right); add `--whole-brain` for the other structures (ids 11 to 38; with `pigment101_f16.bin`, ids 11 to 106, which the viewer shifts to 39 to 134) |
 
 How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
 by a network trained without that subject (five folds, same recipe as the shipped network),
@@ -371,8 +444,9 @@ and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M 
 The numbers in this section are for that M1-only network. The network the viewer ships now
 (`web/models/m1_unet3d_f16.bin`, 9.5 M weights, 18 MB) is a later one that labels 15 more
 structures in the same run (see [Labels](#labels)); its M1 goes through the same full-resolution
-refinement, and a scan takes 6 to 11 s in the browser. Its training scripts and held-out
-numbers are not in this repository yet.
+refinement, and a scan takes 6 to 11 s in the browser. The 101-class network
+(`web/models/pigment101_f16.bin`) has the same layers with a wider last one. Their training
+scripts and held-out numbers are not in this repository yet.
 
 | check | result |
 |---|---|
