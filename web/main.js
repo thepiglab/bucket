@@ -1126,8 +1126,41 @@ function progress(p) {
   const el = $("progress");
   el.classList.toggle("on", p !== null);
   if (p !== null) el.style.width = `${p * 100}%`;
-  // while a scan loads, the pig comes out of the bucket at the same rate (style.css, #loader)
-  if (p !== null) $("loader").style.setProperty("--p", p);
+}
+
+// The pig climbs out of the bucket at a steady pace, not in step with the bar: downloading and
+// decoding run at very different speeds on different phones and networks, so the bar can crawl
+// and then jump. It walks along an estimate of the whole load's time (download time from the
+// download rate, decoding from a first guess corrected once decoding starts), never past 97 %;
+// when the scan is ready it finishes the last bit (pigDone).
+const pig = { t0: 0, shown: 0, raf: 0, f: 0, d: 0, tDl: 0, tDec: 0 };
+const DECODE_GUESS = TOUCH ? 2500 : 1500; // ms; replaced by the measured rate once decoding runs
+function pigStart() {
+  cancelAnimationFrame(pig.raf);
+  Object.assign(pig, { t0: performance.now(), shown: 0, f: 0, d: 0, tDl: 0, tDec: 0 });
+  const tick = () => {
+    const now = performance.now(), t = now - pig.t0;
+    let left;
+    if (!pig.tDl) {
+      // downloading: the rest of it at the rate so far, plus the decoding guess
+      const dl = pig.f > 0.02 ? (t / pig.f) * (1 - pig.f) : Math.max(800, 1500 - t);
+      left = dl + DECODE_GUESS;
+    } else {
+      const td = now - pig.tDec;
+      const dec = pig.d > 0.1 ? td / pig.d : Math.max(DECODE_GUESS, td + 300);
+      left = Math.max(0, dec - td);
+    }
+    const target = t / (t + left);
+    // steady: never back, and never more than a little ahead of the last frame
+    pig.shown = Math.min(0.97, Math.max(pig.shown, Math.min(target, pig.shown + 0.02)));
+    $("loader").style.setProperty("--p", pig.shown);
+    pig.raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+function pigDone() {
+  cancelAnimationFrame(pig.raf);
+  $("loader").style.setProperty("--p", 1);
 }
 
 async function fetchBytes(url, onProgress) {
@@ -1160,6 +1193,7 @@ async function load(getBytes, scan = {}) {
   let begun = false, shown = false;
   stage.classList.remove("ready");
   stage.classList.add("loading");
+  pigStart();
   // "preparing sample" then one, two, three dots, over and over (the span keeps its width)
   const dots = $("loader").querySelector(".ell");
   let tick = 0;
@@ -1167,9 +1201,10 @@ async function load(getBytes, scan = {}) {
   dots.textContent = "   ";
   progress(0.01);
   try {
-    const bytes = await getBytes((f) => live() && progress(0.85 * f)); // on the web the download is most of the wait
+    const bytes = await getBytes((f) => { if (live()) { pig.f = f; progress(0.85 * f); } });
     if (!live()) return;
     begun = true;
+    pig.tDl = pig.tDec = performance.now();
     viewer.begin_load(bytes);
     setLabels(null);
     setLabelmap([]);
@@ -1182,6 +1217,7 @@ async function load(getBytes, scan = {}) {
       await yieldNow();
       if (!live()) return;
       p = viewer.load_step();
+      pig.d = p;
       progress(0.85 + 0.15 * p);
     }
     const i = viewer.info();
@@ -1191,7 +1227,7 @@ async function load(getBytes, scan = {}) {
     $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
     // let the pig finish climbing out before the scan shows
-    $("loader").style.setProperty("--p", 1);
+    pigDone();
     shown = true;
     setTimeout(() => { if (live()) stage.classList.remove("loading"); }, 450);
     readout();
@@ -1203,7 +1239,7 @@ async function load(getBytes, scan = {}) {
     if (live() && had && !begun) stage.classList.add("ready");
   } finally {
     clearInterval(dotting);
-    if (live() && !shown) stage.classList.remove("loading");
+    if (live() && !shown) { cancelAnimationFrame(pig.raf); stage.classList.remove("loading"); }
     if (live()) progress(null);
   }
 }

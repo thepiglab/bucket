@@ -224,7 +224,7 @@ header > * { flex: none; }
 #stage.loading #loader { display: flex; }
 #loader svg { width: min(130px, 34vw); image-rendering: pixelated; overflow: visible; }
 /* at 0 the ears peek over the rim, at 1 the whole head is out */
-#loader .pig { transform: translateY(calc(2px + (1 - var(--p)) * 50px)); transition: transform 0.3s ease-out; }
+#loader .pig { transform: translateY(calc(2px + (1 - var(--p)) * 50px)); transition: transform 0.35s linear; }
 #loader p { margin: 0; color: var(--fg); white-space: pre; }
 
 #msg {
