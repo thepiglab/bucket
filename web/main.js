@@ -4,6 +4,15 @@ const $ = (id) => document.getElementById(id);
 const stage = $("stage"), canvas = $("gl"), v3 = $("v3"), v2 = $("v2");
 const ruler = $("ruler"), mark = $("mark"), fill = $("fill");
 
+// Touch screens (phone, tablet): fingers instead of wheel, hover and right-click. See the
+// "touch" help list in index.html for the gestures. SMALL is a phone-sized window.
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const SMALL = () => matchMedia("(max-width: 900px), (max-height: 520px)").matches;
+document.body.classList.toggle("touch", TOUCH);
+const LONG_PRESS = 550; // ms a finger rests before it places a measuring dot
+// distance between two fingers and their midpoint
+const twoFingers = (pts) => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+
 // 2D window presets: [level, width] in HU.
 const WINDOWS = {
   brain: [40, 80],
@@ -66,7 +75,8 @@ function bindPane(el, ax, main) {
     if (!q.length) return null;
     const r = el.getBoundingClientRect(), [hx, vx] = PLANE_AXES[ax()];
     const dx = Math.abs(e.clientX - r.left - q[0]), dy = Math.abs(e.clientY - r.top - q[1]);
-    return dx <= 14 && dy <= 14 ? "both" : dx <= 5 ? hx : dy <= 5 ? vx : null;
+    const [mid, line] = e.pointerType === "touch" ? [26, 13] : [14, 5]; // a finger is wider than a cursor
+    return dx <= mid && dy <= mid ? "both" : dx <= line ? hx : dy <= line ? vx : null;
   };
   // move the grabbed part to the voxel under the cursor
   const pull = (e, part) => {
@@ -76,26 +86,62 @@ function bindPane(el, ax, main) {
     else setPlaneSlice(part, p[part]);
   };
   let drag = null, turn = 0;
+  // touch: one finger steps through the slices, two fingers zoom and pan, a long press
+  // places a measuring dot
+  const pts = new Map();
+  let pinch = null, press = 0;
+  const lift = (e) => { clearTimeout(press); pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   el.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button")) return;
+    if (e.target.closest("button, #legend")) return;
     try { el.setPointerCapture(e.pointerId); } catch {}
     hu.textContent = ""; // the hover readout would go stale during a drag
+    const touch = e.pointerType === "touch";
+    if (touch) {
+      clearTimeout(press);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size > 1) { drag = null; pinch = pts.size === 2 ? twoFingers(pts) : null; return; }
+    }
     const other = e.button !== 0 || e.ctrlKey; // ctrl-click is the Mac right-click
     const part = other || e.shiftKey ? null : grab(e);
-    const mode = part !== null ? "cross" : other || e.shiftKey ? "pan" : "wl";
+    const mode = part !== null ? "cross" : other || e.shiftKey ? "pan" : touch ? "slide" : "wl";
     // in the 2 x 2 layout a press that does not travel is a click (it places the crosshair)
-    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mode, part, other, moved: !other && !state.quad };
+    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mode, part, other, acc: 0, moved: !touch && !other && !state.quad };
+    if (touch) press = setTimeout(() => {
+      if (!drag || drag.moved) return;
+      drag.fired = true;
+      placeDot(probe(e));
+      navigator.vibrate?.(8);
+    }, LONG_PRESS);
   });
   el.addEventListener("pointermove", (e) => {
+    if (pts.has(e.pointerId)) {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size === 2) {
+        const s = twoFingers(pts), r = el.getBoundingClientRect();
+        if (main) {
+          viewer.pan_slice(s.x - pinch.x, s.y - pinch.y);
+          zoomSlice(s.d / Math.max(1, pinch.d), s.x - r.left, s.y - r.top);
+        }
+        pinch = s;
+        return;
+      }
+    }
     if (drag && !e.buttons) drag = null; // button already released: let go
     if (drag) {
       // a right press only becomes a drag once it has travelled: a right-click places a dot
       drag.moved ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved) return;
+      clearTimeout(press);
       drag.x = e.clientX; drag.y = e.clientY;
       if (drag.mode === "cross") pull(e, drag.part);
-      else if (drag.mode === "wl") {
+      else if (drag.mode === "slide") {
+        // a swipe over most of the pane runs through the whole stack; up = towards the top
+        const n = state.dims[ax()], per = Math.max(1.5, Math.min(8, (0.7 * el.clientHeight) / Math.max(1, n)));
+        drag.acc -= dy;
+        const steps = Math.trunc(drag.acc / per);
+        if (steps) { drag.acc -= steps * per; setPlaneSlice(ax(), viewer.slice_of(ax()) + steps); }
+      } else if (drag.mode === "wl") {
         const gain = Math.max(1, state.width / 150);
         setWindow(state.level + dy * gain * 0.5, state.width + dx * gain);
       } else if (main) {
@@ -104,6 +150,7 @@ function bindPane(el, ax, main) {
       }
       return;
     }
+    if (e.pointerType === "touch") return;
     const p = probe(e);
     const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
     hu.textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
@@ -113,12 +160,13 @@ function bindPane(el, ax, main) {
   });
   el.addEventListener("pointerup", (e) => {
     // right-click (no drag): a measuring dot on the voxel under the cursor
-    const still = drag && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
+    lift(e);
+    const still = drag && !drag.fired && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
     if (still && drag.other) placeDot(probe(e));
     else if (still && state.quad && !e.shiftKey) moveCross(probe(e), ax());
     drag = null;
   });
-  el.addEventListener("pointercancel", () => { drag = null; });
+  el.addEventListener("pointercancel", (e) => { lift(e); drag = null; });
   el.addEventListener("pointerleave", () => { hu.textContent = ""; hoverDot(null); });
   el.addEventListener("contextmenu", (e) => e.preventDefault());
   el.addEventListener("dblclick", (e) => {
@@ -459,7 +507,10 @@ $("legend").addEventListener("pointerdown", (e) => e.stopPropagation()); // not 
 
 function labelState() {
   $("legend").hidden = !state.labels;
+  $("legtab").hidden = !state.labels || !$("legend").children.length;
 }
+$("legtab").addEventListener("click", () => stage.classList.toggle("leg"));
+$("legtab").addEventListener("pointerdown", (e) => e.stopPropagation());
 
 let lineData = new Float32Array(0);
 const sideLines = new Map(); // side tag -> its line segments
@@ -710,7 +761,7 @@ function placeDot(p) {
     dotPending = null;
   } else {
     dotPending = p;
-    status("first dot placed: move to see the distance, right-click to set it (esc cancels)", { hold: 6000 });
+    status(TOUCH ? "first dot placed: long press again for the second" : "first dot placed: move to see the distance, right-click to set it (esc cancels)", { hold: 6000 });
   }
   invalidate();
 }
@@ -873,17 +924,45 @@ function toggle(key, value) {
 const CLICK_PX = 5; // a press that travels less than this is a click, not a drag
 
 let drag = null;
+// touch: one finger orbits, two fingers zoom and pan, a long press on the cut face places a dot
+const pts3 = new Map();
+let pinch3 = null, press3 = 0;
+const dot3 = (e) => {
+  const r = v3.getBoundingClientRect();
+  const p = viewer.pick_cut(e.clientX - r.left, e.clientY - r.top);
+  if (p.length) placeDot(p);
+  else status(`${TOUCH ? "press" : "right-click"} on the cut face (or in the slice view) to place a dot`, { hold: 4000 });
+};
 v3.addEventListener("pointerdown", (e) => {
-  v3.setPointerCapture(e.pointerId);
+  if (e.target.closest("#tools, #cube")) return;
+  try { v3.setPointerCapture(e.pointerId); } catch {}
+  if (e.pointerType === "touch") {
+    clearTimeout(press3);
+    pts3.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts3.size > 1) { drag = null; pinch3 = pts3.size === 2 ? twoFingers(pts3) : null; return; }
+    press3 = setTimeout(() => { if (drag && !drag.moved) { drag.fired = true; dot3(e); navigator.vibrate?.(8); } }, LONG_PRESS);
+  }
   drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, pan: e.button !== 0 || e.shiftKey };
 });
 v3.addEventListener("pointermove", (e) => {
+  if (pts3.has(e.pointerId)) {
+    pts3.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch3 && pts3.size === 2) {
+      const s = twoFingers(pts3);
+      viewer.zoom(-Math.log(s.d / Math.max(1, pinch3.d)) / 0.0015);
+      viewer.pan(s.x - pinch3.x, s.y - pinch3.y);
+      pinch3 = s;
+      invalidate();
+      return;
+    }
+  }
   if (drag && !e.buttons) endDrag(e); // button already released: let go
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
     drag.moved ||= Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX;
     if (drag.moved) {
+      clearTimeout(press3);
       v3.classList.add("drag");
       drag.pan ? viewer.pan(dx, dy) : viewer.orbit(dx, dy);
       invalidate();
@@ -897,14 +976,12 @@ v3.addEventListener("pointermove", (e) => {
   }
 });
 const endDrag = (e) => {
+  clearTimeout(press3);
+  pts3.delete(e.pointerId);
+  if (pts3.size < 2) pinch3 = null;
   if (drag && !drag.moved && e.type === "pointerup" && e.button === 0 && state.scrub) toggle("scrub", false);
-  if (drag && !drag.moved && e.type === "pointerup" && e.button === 2) {
-    // right-click: a measuring dot where the cursor meets the cut plane
-    const r = v3.getBoundingClientRect();
-    const p = viewer.pick_cut(e.clientX - r.left, e.clientY - r.top);
-    if (p.length) placeDot(p);
-    else status("right-click on the cut face (or in the slice view) to place a dot", { hold: 4000 });
-  }
+  // right-click: a measuring dot where the cursor meets the cut plane
+  if (drag && !drag.moved && e.type === "pointerup" && e.button === 2) dot3(e);
   drag = null;
   v3.classList.remove("drag");
 };
@@ -952,7 +1029,8 @@ for (const key of Object.keys(switches)) {
   if (key === "labels") continue;
   $(key).addEventListener("click", (e) => e.target.dataset.v && toggle(key, e.target.dataset.v === "1"));
 }
-try { toggle("help", localStorage.getItem("ct.help") !== "0"); } catch { toggle("help", true); }
+// the help overlay starts open, except on a touch screen, where there is less room
+try { toggle("help", (localStorage.getItem("ct.help") ?? String(+!TOUCH)) !== "0"); } catch { toggle("help", !TOUCH); }
 $("axis").addEventListener("click", (e) => e.target.dataset.v && setAxis(+e.target.dataset.v));
 
 // Header buttons never keep keyboard focus: a focused button would also be "clicked" by
@@ -1147,10 +1225,9 @@ function resetTools() {
     const out = row.querySelector("output");
     out.textContent = out.title = "";
     delete out.dataset.tip;
-    row.querySelector('[data-a="dl"]')?.setAttribute("hidden", "");
   }
   $("tools").querySelector(".bmodes").hidden = true;
-  for (const b of $("tools").querySelectorAll("button")) b.disabled = true;
+  for (const b of $("tools").querySelectorAll("button:not(.tab)")) b.disabled = true;
   $("cmp").hidden = true;
   gapSel = null;
   measureGaps();
@@ -1190,7 +1267,6 @@ async function runTool(id) {
     out.title = `${res.ok ? `${tool.what}: ${res.text}` : "not found"}\ntook ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     row.classList.add("done");
     row.classList.toggle("miss", !res.ok);
-    if (id === "mma") row.querySelector('[data-a="dl"]').hidden = false;
     const d = viewer.m1_agreement();
     $("cmp").hidden = !(d >= 0 && toolRow("ai").classList.contains("done") && toolRow("cl").classList.contains("done"));
     $("cmp").textContent = `Dice ${d.toFixed(2)}`;
@@ -1215,16 +1291,6 @@ async function runTool(id) {
   }
 }
 
-// Click a motor cortex row's name to show only that result; click it again for both.
-function soloM1(id) {
-  const other = id === "ai" ? "cl" : "ai";
-  const solo = state.labels && state.vis[id] && !state.vis[other];
-  state.vis[id] = true;
-  state.vis[other] = solo;
-  if (!state.labels) toggle("labels", true);
-  else { applyShow(); readout(); invalidate(); }
-}
-
 async function runAll() {
   const token = state.load;
   for (const id of Object.keys(TOOLS)) {
@@ -1235,9 +1301,9 @@ async function runAll() {
 
 $("tools").addEventListener("click", (e) => {
   const act = e.target.dataset.a, id = e.target.closest(".tool")?.dataset.t;
-  if (act === "run") runTool(id);
+  if (act === "tab") $("tools").classList.toggle("shut");
+  else if (act === "run") runTool(id);
   else if (act === "all") runAll();
-  else if (act === "solo") soloM1(id);
   else if (act === "measure") measure();
   else if (act === "gap") goGap(e.target.dataset.m, e.target.dataset.s);
   else if (act === "gapvis") {
@@ -1254,13 +1320,6 @@ $("tools").addEventListener("click", (e) => {
     // with labels switched off (key M), a dot switches them back on with just this row
     if (!state.labels) { for (const t of Object.keys(state.vis)) state.vis[t] = t === id; toggle("labels", true); }
     else { state.vis[id] = !state.vis[id]; applyShow(); readout(); invalidate(); }
-  } else if (act === "dl" && mmaJson) {
-    const a = Object.assign(document.createElement("a"), {
-      href: URL.createObjectURL(new Blob([mmaJson], { type: "application/json" })),
-      download: `${scanName().replace(/\s+/g, "_")}.mma.json`,
-    });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 });
 // The panel sits in the 3D view: keep its clicks from orbiting or scrubbing, and its
@@ -1305,6 +1364,7 @@ addEventListener("drop", (e) => {
     tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(6, y))}px)`;
   };
   document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return hide(); // no hover on a touch screen
     const el = e.target.closest?.("[title], [data-tip]");
     // take the text out of `title`, so the browser's own tooltip never shows
     if (el?.title) { el.dataset.tip = el.title; el.removeAttribute("title"); if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", el.dataset.tip); }
@@ -1320,5 +1380,10 @@ addEventListener("drop", (e) => {
 }
 
 layout();
-if (scans.length) loadScan(scans[0]);
+// a phone starts with the tools panel folded and with a lighter scan (a fifth of the slices)
+$("tools").classList.toggle("shut", SMALL());
+const first = (TOUCH && SMALL() && scans.find((s) => /ncct/i.test(s.name))) || scans[0];
+if (first) $("scan").value = first.file;
+if (TOUCH && SMALL() && matchMedia("(orientation: portrait)").matches) setTimeout(() => status("turn the phone sideways for a wider view", { hold: 7000 }), 2500);
+if (first) loadScan(first);
 else $("msg").textContent = "drop a .nii or .nii.gz file";

@@ -31,6 +31,7 @@ html, body {
 }
 
 body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+body { height: 100dvh; }
 
 header {
   display: flex;
@@ -230,7 +231,7 @@ header > * { flex: none; }
 #tools .tool { display: contents; }
 #tools .tool > * { white-space: nowrap; }
 #tools .tool > .dot { grid-column: 1; }
-#tools .tool > span, #tools .tool > .nm { grid-column: 2; }
+#tools .tool > span { grid-column: 2; }
 #tools .tool > [data-a="run"] { grid-column: 3; min-width: 5ch; }
 #tools .tool > output { grid-column: 4; cursor: help; }
 #tools #cmp { cursor: help; }
@@ -242,14 +243,12 @@ header > * { flex: none; }
   opacity: 0; visibility: hidden; transition: opacity 0.1s;
 }
 #tip.on { opacity: 1; visibility: visible; }
-#tools .tool > [data-a="dl"], #tools .tool > .ver { grid-column: 5; }
+#tools .tool > .ver { grid-column: 5; }
 #tools .ver { display: flex; gap: 7px; }
 #tools .ver button { color: var(--dim); }
 #tools .ver button.on { color: var(--fg); }
 #tools .ver button:not(:disabled):hover { color: var(--accent); }
-#tools .tool > span, #tools .tool > button.nm { color: var(--dim); }
-#tools .tool:not(.off) > button.nm { color: var(--fg); }
-#tools .tool > button.nm:hover { color: var(--accent); }
+#tools .tool > span { color: var(--dim); }
 #tools output { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tools .tool.miss output { color: #f0a8a0; }
 #tools .tool:not(.done) output { color: var(--dim); }
@@ -323,3 +322,51 @@ header > * { flex: none; }
 .aux .pn:hover { color: var(--fg); }
 .cross { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .cross line { stroke-width: 1; opacity: 0.75; }
+
+/* ---- touch screens and small windows ----
+   A phone is meant to be held sideways: 3D and slice side by side, the header one swipeable
+   line, tools and legend folded behind a tab. Upright, the two views stack and the ruler
+   runs down the right edge, under the thumb. */
+.help.touch, #tools .tab, #legtab { display: none; }
+body.touch #stage.show-help .help:not(.touch) { display: none; }
+body.touch #stage.show-help .help.touch { display: grid; }
+body.touch #scrub { display: none; }
+body.touch { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+body.touch header { line-height: 38px; }
+body.touch #tools { line-height: 2.2; }
+body.touch #legend li { line-height: 1.9; }
+#legtab { position: absolute; left: 12px; bottom: 30px; color: var(--accent); line-height: 2; pointer-events: auto; }
+#tools .tab { grid-column: 1 / -1; color: var(--accent); text-align: left; }
+
+@media (max-width: 900px), (max-height: 520px) {
+  header {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0 18px;
+    padding: 0 40px 0 max(12px, env(safe-area-inset-left));
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  }
+  header::-webkit-scrollbar { display: none; }
+  #meta { display: none; }
+  :root { --ruler: 44px; }
+  #cube { transform: scale(0.72); transform-origin: left bottom; }
+  #tools { top: 6px; right: 6px; }
+  #tools .tab { display: block; }
+  #status, #stage.show-help #status { top: auto; bottom: 8px; left: 100px; max-width: calc(100% - 108px); white-space: normal; }
+  #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(0, 0, 0, 0.7); }
+  #tools.shut { padding: 0 10px; }
+  #tools.shut > :not(.tab), #tools.shut #gap, #tools.shut #gaps { display: none; }
+  #tools:not(.shut) .tab::after { content: " ×"; color: var(--dim); }
+  #legtab:not([hidden]) { display: block; }
+  #stage.quad #legtab { display: none; }
+  #stage:not(.leg) #legend { display: none; }
+  #stage.leg #legend { bottom: 56px; max-height: calc(100% - 110px); overflow-y: auto; touch-action: pan-y; }
+  .help { font-size: 10px; line-height: 1.6; }
+  #v2 .help { top: 50px; }
+}
+
+@media (max-width: 900px) and (orientation: portrait) {
+  #stage:not(.quad) { grid-template-columns: minmax(0, 1fr) var(--ruler); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #stage:not(.quad) #v3 { grid-area: 1 / 1; }
+  #stage:not(.quad) #v2 { grid-area: 2 / 1; border-left: 0; border-top: 1px solid var(--line); }
+  #stage:not(.quad) #ruler { grid-area: 1 / 2 / 3 / 3; }
+}

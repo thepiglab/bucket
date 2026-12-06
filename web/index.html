@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>ct</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
@@ -45,18 +45,18 @@
       <button class="nudge" data-d="u" title="rotate up">▴</button><button class="nudge" data-d="d" title="rotate down">▾</button>
     </div>
     <div id="tools">
+      <button class="tab" data-a="tab">tools</button>
       <div class="tool" data-t="mma">
         <button class="dot" data-a="vis" title="show / hide the artery"></button><span>mma</span>
         <button data-a="run" title="trace the middle meningeal artery on this scan">trace</button><output></output>
-        <button data-a="dl" hidden title="download the traced lines as .mma.json">save</button>
       </div>
       <div class="tool" data-t="ai">
-        <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 16 more structures)"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">whole brain</button>
+        <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 16 more structures)"></button><span>whole brain</span>
         <button data-a="run" title="label M1 and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
         <span class="ver bmodes" hidden><button data-a="bmode" data-v="all" class="on" title="every structure">all</button><button data-a="bmode" data-v="eloquent" title="only M1, sensory, motor and language cortex, insula, deep grey matter and ventricles">eloquent</button></span>
       </div>
       <div class="tool" data-t="cl">
-        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">m1 · classical</button>
+        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><span>m1 · classical</span>
         <button data-a="run" title="find the motor cortex by registration, no neural network">find</button><output></output>
       </div>
       <button class="all" data-a="all" title="run all three">run all</button><output id="cmp" hidden></output>
@@ -86,6 +86,15 @@
       <dt class="q">planes</dt><dd class="q">drag: window · drag the crosshair to move it · click: put it there</dd>
       <dt class="q">plane name</dt><dd class="q">click to make it the main plane</dd>
     </dl>
+    <dl class="help touch">
+      <dt>drag</dt><dd>orbit</dd>
+      <dt>pinch</dt><dd>zoom · two fingers also pan</dd>
+      <dt>double-tap</dt><dd>reset view</dd>
+      <dt>cube</dt><dd>tap a face to snap the view</dd>
+      <dt>ruler</dt><dd>drag to pick the slice</dd>
+      <dt>long press</dt><dd>measure: two dots give mm</dd>
+      <dt>top bar</dt><dd>swipe sideways for more</dd>
+    </dl>
   </section>
   <div id="ruler" title="drag · ↑↓ · space to scrub in the 3D view">
     <b id="end-hi"></b><b id="end-lo"></b>
@@ -108,6 +117,15 @@
       <dt>right-click</dt><dd>measure: two dots give mm</dd>
       <dt>legend</dt><dd>hover: only that label · click: keep it</dd>
     </dl>
+    <dl class="help touch">
+      <dt>drag up / down</dt><dd>step slice</dd>
+      <dt>pinch</dt><dd>zoom · two fingers also pan</dd>
+      <dt>double-tap</dt><dd>reset zoom</dd>
+      <dt>long press</dt><dd>measure: two dots give mm</dd>
+      <dt>legend</dt><dd>tap a row: only that label</dd>
+      <dt class="q">crosshair</dt><dd class="q">tap to place · drag its middle</dd>
+    </dl>
+    <button id="legtab" hidden>legend</button>
     <output class="c tl" id="pos"></output>
     <output class="c bl" id="wl"></output>
     <output class="c br hu" id="hu"></output>

@@ -3,11 +3,13 @@
 //!   m1-seg --weights m1_unet3d_f16.bin [--out-dir DIR] [--tta] [--dump] <scan.nii.gz>...
 //!
 //! Writes `<stem>_m1_seg.nii.gz` (3 = left M1, 4 = right M1) in the scan's own grid.
+//! `--whole-brain` also writes the other structures of a whole-brain network (ids 11 to 38,
+//! see `web/labels/labels.json`) into the same file, as the viewer does.
 //! `--dump` also writes the master grid and the probabilities as raw little-endian f32
 //! (`<stem>_m1_master.f32` = [2,128,160,96], `<stem>_m1_prob.f32` = [2,128,160,96]: left, right)
 //! and the box as `<stem>_m1_box.json`, for parity checks against the PyTorch pipeline.
 
-use mma_tree::m1::{find_ic_box, forward_m1, refine_m1_fullres, sample_master_for_weights, M1Weights};
+use mma_tree::m1::{find_ic_box, forward_m1, refine_m1_fullres, sample_master_for_weights, M1Session, M1Weights};
 use mma_tree::nifti::{load_canonical_ras, save_canonical_mask_u8_gz};
 use mma_tree::tree::VolumeGrid;
 use std::fs;
@@ -30,10 +32,19 @@ fn write_f32(path: &Path, parts: &[&[f32]]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
-fn run(scan: &Path, out_dir: &Path, w: &M1Weights, tta: bool, dump: bool) -> Result<(), String> {
+fn run(scan: &Path, out_dir: &Path, w: &M1Weights, tta: bool, dump: bool, whole: bool) -> Result<(), String> {
     let stem = scan_stem(scan);
     let t0 = Instant::now();
     let vol = load_canonical_ras(scan)?;
+    if whole {
+        // the same stepwise session the viewer runs: M1 plus the whole-brain structures
+        let mut session = M1Session::new(3, 4, false, tta);
+        while session.step(&vol, w)? < 1.0 {}
+        let (mask, st) = session.take_result().ok_or("no result")?;
+        save_canonical_mask_u8_gz(&out_dir.join(format!("{stem}_m1_seg.nii.gz")), &mask, vol.dims, &vol.native)?;
+        println!("{stem}: L={:.2} cm3 R={:.2} cm3, whole brain | {:.2}s", st.left_cm3, st.right_cm3, t0.elapsed().as_secs_f64());
+        return Ok(());
+    }
     let t_load = t0.elapsed().as_secs_f64();
     let ic = find_ic_box(&vol)?;
     let t_box = t0.elapsed().as_secs_f64();
@@ -74,7 +85,7 @@ fn run(scan: &Path, out_dir: &Path, w: &M1Weights, tta: bool, dump: bool) -> Res
 fn main() {
     let mut weights: Option<PathBuf> = None;
     let mut out_dir = PathBuf::from(".");
-    let (mut tta, mut dump) = (false, false);
+    let (mut tta, mut dump, mut whole) = (false, false, false);
     let mut scans: Vec<PathBuf> = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -83,13 +94,14 @@ fn main() {
             "--out-dir" => out_dir = it.next().map(PathBuf::from).unwrap_or(out_dir),
             "--tta" => tta = true,
             "--dump" => dump = true,
+            "--whole-brain" => whole = true,
             "--threads" => {
                 if let Some(n) = it.next().and_then(|s| s.parse::<usize>().ok()) {
                     let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
                 }
             }
             "-h" | "--help" => {
-                println!("usage: m1-seg --weights FILE [--out-dir DIR] [--tta] [--dump] [--threads N] <scan.nii.gz>...");
+                println!("usage: m1-seg --weights FILE [--out-dir DIR] [--tta] [--dump] [--whole-brain] [--threads N] <scan.nii.gz>...");
                 return;
             }
             _ => scans.push(PathBuf::from(a)),
@@ -109,7 +121,7 @@ fn main() {
     }
     let mut failed = 0;
     for scan in &scans {
-        if let Err(e) = run(scan, &out_dir, &w, tta, dump) {
+        if let Err(e) = run(scan, &out_dir, &w, tta, dump, whole) {
             eprintln!("{}: FAILED: {e}", scan.display());
             failed += 1;
         }

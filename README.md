@@ -70,6 +70,26 @@ marked `cuts 3d` next to its name: it cuts the 3D view, and it is the one that z
 Drag the crosshair by its middle to move both lines, or by one line to move that plane; a click puts
 it under the cursor. Anywhere else a drag is window / level, as in the single layout.
 
+## Phones and tablets
+
+The page also works by touch. A phone is meant to be held sideways: 3D and slice side by side,
+the header one line you swipe, the tools panel and the legend folded behind a tab. Held
+upright, the two views stack and the slice ruler runs down the right edge. A phone starts on
+the non-contrast scan, which has a fifth of the slices.
+
+| where | gesture | does |
+|---|---|---|
+| 3D view | drag / pinch / two fingers | orbit / zoom / pan |
+| slice | drag up or down | step through the slices |
+| | pinch / two fingers | zoom / pan |
+| either | long press | measuring dot (a second long press sets the distance) |
+| | double-tap | reset the view / the zoom |
+| ruler | drag | pick the slice |
+| legend | tap a row | draw only that label; tap again for all |
+| 2 × 2 | tap / drag the crosshair's middle | put the crosshair there / move it |
+
+Window / level by touch is the `window` list in the header.
+
 ## Measuring
 
 ![A hand measurement across the head and the closest artery-to-cortex spot, both in gold](docs/measure.webp)
@@ -110,7 +130,6 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | anywhere | `H` | help overlay |
 | | `M` | cycle labels: MMA only / whole brain only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
-| | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; a tick appears on the row, hover it for the result and the time |
 | | `all` / `eloquent` on the whole brain row (after `find`) | every structure the network found, or only the ones surgery steers around |
 | legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
@@ -174,11 +193,11 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
 | 1 / 2 | middle meningeal artery, L / R | cyan | all four | one connected tree per side, traced automatically on the CTA by `tools/mma` (grooves on the inner table), drawn as a 1 mm tube; copied to the NCCT by registration |
-| 3 / 4 | precentral gyrus (M1), L / R | pink / violet | all four | central + precentral sulcus traced on the NCCT, filled to the cortical ribbon, registered to the CTA |
+| 3 / 4 | precentral gyrus (M1), L / R | pink / violet | all four | the whole-brain network (`m1-seg --whole-brain`), stored with the scan |
 | 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
-| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | after `find` on the `whole brain` row | the same network run that finds M1 |
+| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
@@ -239,7 +258,7 @@ The tracer follows the grooves the artery leaves on the inside of the skull.
 
 | run | command | output |
 |---|---|---|
-| in the browser | load or drop a scan, click `trace` in the tools panel | lines on the scan; `save` downloads `<scan>.mma.json` |
+| in the browser | load or drop a scan, click `trace` in the tools panel | lines on the scan |
 | one scan | `cd tools/mma && cargo run --release -- <scan>.nii.gz --out-dir out` | `out/<scan>.mma.json` |
 | many scans on Slurm | `sbatch -A <account> --qos=<qos> --array=0-7 tools/slurm/run_mma_tree.sbatch` | one `.mma.json` per scan |
 
@@ -289,7 +308,7 @@ on the CT scans themselves; the network never saw those labels.
 | run | command | output |
 |---|---|---|
 | in the browser | load or drop a scan, click `find` in the tools panel | label ids 3 / 4 on the scan, volumes on its row in the panel |
-| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right) |
+| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right); add `--whole-brain` for the other structures (ids 11 to 38) |
 
 How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
 by a network trained without that subject (five folds, same recipe as the shipped network),
