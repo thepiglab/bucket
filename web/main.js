@@ -175,11 +175,10 @@ function bindPane(el, ax, main) {
     const still = drag && !drag.fired && !drag.far && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= CLICK_PX;
     if (still && drag.other) placeDot(probe(e));
     else if (still) {
-      // a click keeps the structure under it alone (again: all back), as a click on its legend row;
-      // shift-click keeps it too. In 2 x 2 the click also moves the crosshair there
+      // a click keeps the structure under it shown, as a click on its legend row; more clicks add
+      // others, a click on a kept one drops it. In 2 x 2 the click also moves the crosshair there
       const p = probe(e), id = p[4] && state.labels && shown(p[4]) ? p[4] : 0;
-      if (id) pinLegend([id], e.shiftKey);
-      else if (pinIds && !e.shiftKey) pinLegend(null);
+      if (id) pinLegend([id]);
       if (state.quad && !e.shiftKey) moveCross(p, ax());
     }
     drag = null;
@@ -481,7 +480,9 @@ let mapIds = []; // ids present in the loaded label map
 function setLabelmap(ids) {
   mapIds = ids;
   soloIds = hoverIds = pinIds = null;
-  $("tools").querySelector(".mode").hidden = !ids.some(isBrain);
+  for (const el of $("tools").querySelectorAll(".mode")) el.hidden = !ids.some(isBrain);
+  // the model line follows what is drawn (a scan comes with the 33-class result)
+  if (ids.some(isBrain)) state.model = ids.some((id) => id > 38) ? "101" : "33";
   // one legend row per id; the whole-brain structures get one row for both sides
   const rows = new Map();
   for (const id of ids) {
@@ -496,10 +497,10 @@ function setLabelmap(ids) {
       const sw = document.createElement("i");
       sw.style.background = table.get(id)?.color ?? "#888";
       sw.dataset.id = id;
-      if (group.length > 1) sw.title = `${labelName(id)}\nclick: keep only this side shown`;
+      if (group.length > 1) sw.title = `${labelName(id)}\nclick: keep this side shown · again: drop it`;
       box.append(sw);
     }
-    li.title = `${group.map(labelName).join("\n")}\nclick: keep only this shown · again: show all\nshift-click: keep this one too`;
+    li.title = `${group.map(labelName).join("\n")}\nclick: keep it shown, click others to add them\nclick it again to drop it · none kept: all shown`;
     li.append(box, isBrain(group[0]) ? table.get(group[0])?.abbrev ?? shortName(group[0]) : shortName(group[0]));
     return li;
   }));
@@ -531,14 +532,13 @@ function setSolo() {
   applyShow();
   invalidate();
 }
-function pinLegend(ids, add = false) {
-  const same = String(ids) === String(pinIds);
-  if (add && ids && pinIds) {
-    // shift-click: add to (or take out of) the kept set
+function pinLegend(ids) {
+  if (ids && pinIds) {
+    // each click adds to the kept set, or takes out what is already in it; emptied, all is shown
     const out = ids.every((id) => pinIds.includes(id));
     pinIds = out ? pinIds.filter((id) => !ids.includes(id)) : [...new Set([...pinIds, ...ids])];
     if (!pinIds.length) pinIds = null;
-  } else pinIds = same ? null : ids;
+  } else pinIds = ids;
   // after a click the pointer still rests on the row: show the kept set, not the hover
   hoverIds = null;
   setSolo();
@@ -553,7 +553,7 @@ function hoverLabel(id) {
 }
 $("legend").addEventListener("pointerover", (e) => { hoverIds = legendIds(e); setSolo(); });
 $("legend").addEventListener("pointerleave", () => { hoverIds = null; setSolo(); });
-$("legend").addEventListener("click", (e) => { const ids = legendIds(e); if (ids) pinLegend(ids, e.shiftKey); });
+$("legend").addEventListener("click", (e) => { const ids = legendIds(e); if (ids) pinLegend(ids); });
 $("legend").addEventListener("pointerdown", (e) => e.stopPropagation()); // not a window / level drag
 // a long legend scrolls under the wheel instead of stepping slices
 $("legend").addEventListener("wheel", (e) => { if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) e.stopPropagation(); });
@@ -1358,11 +1358,40 @@ function resetTools() {
     out.textContent = out.title = "";
     delete out.dataset.tip;
   }
-  $("tools").querySelector(".mode").hidden = true;
+  for (const el of $("tools").querySelectorAll(".mode")) el.hidden = true;
+  netOut = {};
   for (const b of $("tools").querySelectorAll("button:not(.tab)")) b.disabled = true;
   $("cmp").hidden = true;
   gapSel = null;
   measureGaps();
+}
+
+// The whole brain row's result text per network, so a switch back shows it again.
+let netOut = {};
+const rowOut = (row) => { const o = row.querySelector("output"); return { text: o.textContent, title: o.title || o.dataset.tip || "", done: row.classList.contains("done"), miss: row.classList.contains("miss") }; };
+// Switch the network. A result this scan already has (from a run, or stored with the scan)
+// is shown again as it is; only a network not run yet on this scan runs.
+function pickModel(model) {
+  if (toolBusy || model === state.model || !state.n) return;
+  const row = toolRow("ai"), out = row.querySelector("output");
+  netOut[state.model] = rowOut(row);
+  state.model = model;
+  if (!viewer.show_m1_kept(MODELS[model].classes)) { applyShow(); runTool("ai"); return; }
+  const was = netOut[model] ?? { text: "", title: "", done: false, miss: false };
+  out.textContent = was.text;
+  out.title = was.title;
+  delete out.dataset.tip;
+  row.classList.toggle("done", was.done);
+  row.classList.toggle("miss", was.miss);
+  setLabelmap(Array.from(viewer.labelmap_ids()));
+  state.vis.ai = true;
+  if (!state.labels) toggle("labels", true);
+  const d = viewer.m1_agreement();
+  $("cmp").hidden = !(d >= 0 && was.done && toolRow("cl").classList.contains("done"));
+  $("cmp").textContent = `Dice ${d.toFixed(2)}`;
+  measureGaps();
+  readout();
+  invalidate();
 }
 
 let toolBusy = false;
@@ -1434,10 +1463,7 @@ $("tools").addEventListener("click", (e) => {
     else { state.gap = !state.gap; applyShow(); invalidate(); }
   }
   else if (act === "net") {
-    if (toolBusy || e.target.dataset.v === state.model) return;
-    state.model = e.target.dataset.v;
-    applyShow();
-    runTool("ai");
+    pickModel(e.target.dataset.v);
   }
   else if (act === "bmode") {
     state.brainMode = e.target.dataset.v;

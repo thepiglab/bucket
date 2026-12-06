@@ -86,7 +86,7 @@ the non-contrast scan, which has a fifth of the slices.
 | either | long press | measuring dot (a second long press sets the distance) |
 | | double-tap | reset the view / the zoom |
 | ruler | drag | pick the slice |
-| legend | tap a row | draw only that label; tap again for all |
+| legend | tap a row | keep that label drawn; tap more rows to add them, tap one again to drop it; with none kept, all are drawn |
 | axis | tap | next slice axis: axial, coronal, sagittal |
 | 2 × 2 | tap / drag the crosshair's middle | put the crosshair there / move it |
 
@@ -117,7 +117,7 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | slice view | wheel / `↑ ↓` | step slice (shift ×10) |
 | | drag | window / level |
 | | hover | read HU and the label name; the structure under the cursor stands alone, as when its legend row is hovered |
-| | click | keep the structure under the cursor alone (shift-click: that one too); click it again, or empty space, and everything is back |
+| | click | keep the structure under the cursor shown; click others to add them, click a kept one to drop it; with none kept (or esc), everything is back |
 | | ctrl-wheel / pinch | zoom |
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |
@@ -136,7 +136,7 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | `trace` / `find` | run that tool; a tick appears on the row, hover it for the result and the time |
 | | `show` `all` / `eloquent` under the whole brain row | every structure the network found, or only the ones surgery steers around |
 | | `model` `33` / `101` under the whole brain row | which network labels the brain; a click on the other one runs it |
-| legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
+| legend | hover / click | draw only that label / keep it drawn: more clicks add labels, a click on a kept one drops it, esc drops all |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
 | | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
 | | drop file | open `.nii` / `.nii.gz` |
@@ -191,7 +191,7 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result. Hovering a legend row draws only that label (a swatch, only that side); a click keeps it that way until you click it again or press esc, and shift-click keeps several.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result. Hovering a legend row draws only that label (a swatch, only that side); a click keeps it drawn, more clicks add labels to the kept set, a click on a kept one drops it, and with none kept (or after esc) all are drawn again.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
@@ -313,7 +313,7 @@ of the lateral ventricle.
 
 ![Hovering a structure in the slice leaves it alone in every view](docs/hover.webp)
 
-Hovering a structure in a plane shows only it, a click keeps it, and a second click brings all back.
+Hovering a structure in a plane shows only it and a click keeps it. Click more structures to see several; click a kept one to drop it, and with none kept all are back.
 
 White matter and the fluid around the brain wrap everything else, so they are drawn on cut
 surfaces only (the slices and the cap of the 3D cut), not inside the 3D volume, and they come

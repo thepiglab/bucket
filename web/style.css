@@ -261,13 +261,14 @@ header > * { flex: none; }
 }
 #tip.on { opacity: 1; visibility: visible; }
 /* choices under the whole brain row, like the top bar's: a dim name, then the options, the one in use bright */
-#tools .tool > .opt { grid-column: 2 / -1; display: flex; gap: 10px; line-height: 1.5; color: var(--dim); }
-#tools .tool > .opt > span { min-width: 5ch; }
+/* their names sit in the name column, the options in the column of the run buttons */
+#tools .tool > .sub, #tools .tool:not(.off) > .sub { color: var(--dim); line-height: 1.5; }
+#tools .tool > .opt { grid-column: 3 / -1; display: flex; gap: 10px; line-height: 1.5; }
 #tools .opt button { color: var(--dim); }
 #tools .opt button.on { color: var(--fg); }
 #tools .opt button:hover { color: var(--accent); }
 #tools .opt button:disabled { opacity: 0.6; }
-body.touch #tools .tool > .opt { line-height: 2; }
+body.touch #tools .tool > .opt, body.touch #tools .tool > .sub { line-height: 2; }
 #tools .tool > span { color: var(--dim); }
 #tools output { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tools .tool.miss output { color: #f0a8a0; }

@@ -71,6 +71,9 @@ pub struct Viewer {
     m1_weights: Option<mma_tree::m1::M1Weights>,
     m1_session: Option<mma_tree::m1::M1Session>,
     m1_cm3: [f32; 3],
+    /// The last result of each network on this scan, run-length coded, with its volumes:
+    /// switching networks shows it again without a new run. Keyed by class count (33 / 101).
+    m1_kept: Vec<(u32, Vec<(u8, u32)>, [f32; 3])>,
     /// Pure non-ML Classical Diffeomorphic Demons M1 template, running session and last volumes.
     m1_classical_tpl: Option<mma_tree::m1_classical::M1ClassicalTemplate>,
     m1_classical_session: Option<mma_tree::m1_classical::M1ClassicalSession>,
@@ -117,6 +120,7 @@ impl Viewer {
             m1_weights: None,
             m1_session: None,
             m1_cm3: [0.0; 3],
+            m1_kept: Vec::new(),
             m1_classical_tpl: None,
             m1_classical_session: None,
             m1_classical_cm3: [0.0; 3],
@@ -154,6 +158,7 @@ impl Viewer {
         self.mma_right.clear();
         self.m1_session = None;
         self.m1_cm3 = [0.0; 3];
+        self.m1_kept.clear();
         self.m1_classical_session = None;
         self.m1_classical_cm3 = [0.0; 3];
         self.vol = None;
@@ -603,6 +608,7 @@ impl Viewer {
         if p >= 1.0 {
             let mut session = self.m1_session.take().unwrap();
             if let Some((mut mask, stats)) = session.take_result() {
+                self.keep_network_result();
                 self.m1_cm3 = [stats.left_cm3 as f32, stats.right_cm3 as f32, if stats.vertex_cut { 1.0 } else { 0.0 }];
                 // the 101-class network's structures get their own ids (39..=134), after the
                 // 33-class ones (11..=38), so one label table names both
@@ -613,40 +619,44 @@ impl Viewer {
                         }
                     }
                 }
-                let mut ids = if self.label_ids.len() == mask.len() {
-                    let mut prev = std::mem::take(&mut self.label_ids);
-                    // drop the previous network result (M1 3/4 + whole-brain 11..=255);
-                    // where both methods agreed (9 / 10) the classical result (7 / 8) stays
-                    for v in &mut prev {
-                        match *v {
-                            3 | 4 | 11..=255 => *v = 0,
-                            9 | 10 => *v -= 2,
-                            _ => {}
-                        }
-                    }
-                    prev
-                } else {
-                    vec![0u8; mask.len()]
-                };
-                for (dst, &m) in ids.iter_mut().zip(&mask) {
-                    if m != 0 {
-                        if m >= 11 {
-                            if *dst == 0 {
-                                *dst = m;
-                            }
-                        } else {
-                            match *dst {
-                                0 => *dst = m,
-                                7 | 8 => *dst += 2,
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                self.commit_labels(ids)?;
+                self.put_network_mask(&mask)?;
             }
         }
         Ok(p)
+    }
+
+    /// Which network's result is in the label map: 101, 33, or 0 for none.
+    pub fn m1_shown(&self) -> u32 {
+        let mut n = 0;
+        for &v in &self.label_ids {
+            if v >= 39 {
+                return 101;
+            }
+            if v >= 11 {
+                n = 33;
+            }
+        }
+        n
+    }
+
+    /// Show the kept result of the network with `classes` classes, if this scan has one
+    /// (from a run, or the label map that came with the scan). False when there is none.
+    pub fn show_m1_kept(&mut self, classes: u32) -> Result<bool, JsValue> {
+        if self.m1_shown() == classes {
+            return Ok(true);
+        }
+        let Some(k) = self.m1_kept.iter().position(|e| e.0 == classes) else {
+            return Ok(false);
+        };
+        self.keep_network_result();
+        let k = self.m1_kept.iter().position(|e| e.0 == classes).unwrap_or(k);
+        let mut mask = Vec::with_capacity(self.label_ids.len());
+        for &(v, n) in &self.m1_kept[k].1 {
+            mask.resize(mask.len() + n as usize, v);
+        }
+        self.m1_cm3 = self.m1_kept[k].2;
+        self.put_network_mask(&mask)?;
+        Ok(true)
     }
 
     /// The last M1 segmentation: [left_cm3, right_cm3, vertex_cut]. `vertex_cut` is 1 when the
@@ -1151,6 +1161,63 @@ impl Viewer {
 
 impl Viewer {
     /// Make `ids` the label map: un-skip the blocks that hold labels, upload and show it.
+    /// Keep the network result now in the label map (M1 3 / 4 and the whole-brain ids),
+    /// so `show_m1_kept` can bring it back.
+    fn keep_network_result(&mut self) {
+        let classes = self.m1_shown();
+        if classes == 0 {
+            return;
+        }
+        let mut runs: Vec<(u8, u32)> = Vec::new();
+        for &v in &self.label_ids {
+            let m = match v {
+                3 | 4 | 11..=255 => v,
+                9 | 10 => v - 6,
+                _ => 0,
+            };
+            match runs.last_mut() {
+                Some((last, n)) if *last == m => *n += 1,
+                _ => runs.push((m, 1)),
+            }
+        }
+        self.m1_kept.retain(|e| e.0 != classes);
+        self.m1_kept.push((classes, runs, self.m1_cm3));
+    }
+
+    /// Replace the network result in the label map by `mask` (M1 3 / 4, whole-brain ids
+    /// 11..=255), under the artery, groove and classical labels already there.
+    fn put_network_mask(&mut self, mask: &[u8]) -> Result<(), JsValue> {
+        let mut ids = if self.label_ids.len() == mask.len() {
+            let mut prev = std::mem::take(&mut self.label_ids);
+            // drop the previous network result; where both methods agreed (9 / 10) the
+            // classical result (7 / 8) stays
+            for v in &mut prev {
+                match *v {
+                    3 | 4 | 11..=255 => *v = 0,
+                    9 | 10 => *v -= 2,
+                    _ => {}
+                }
+            }
+            prev
+        } else {
+            vec![0u8; mask.len()]
+        };
+        for (dst, &m) in ids.iter_mut().zip(mask) {
+            if m >= 11 {
+                if *dst == 0 {
+                    *dst = m;
+                }
+            } else if m != 0 {
+                match *dst {
+                    0 => *dst = m,
+                    7 | 8 => *dst += 2,
+                    _ => {}
+                }
+            }
+        }
+        self.commit_labels(ids)
+    }
+
     fn commit_labels(&mut self, ids: Vec<u8>) -> Result<(), JsValue> {
         let Some(vol) = self.vol.as_mut() else {
             return Ok(());

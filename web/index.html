@@ -78,8 +78,8 @@
       <div class="tool" data-t="ai">
         <button class="dot" data-a="vis" title="show / hide the whole-brain result"></button><span>whole brain</span>
         <button data-a="run">find</button><output></output>
-        <div class="opt net"><span>model</span><button data-a="net" data-v="33">33</button><button data-a="net" data-v="101">101</button></div>
-        <div class="opt mode" hidden><span>show</span><button data-a="bmode" data-v="all">all</button><button data-a="bmode" data-v="eloquent">eloquent</button></div>
+        <span class="sub">model</span><div class="opt"><button data-a="net" data-v="33">33</button><button data-a="net" data-v="101">101</button></div>
+        <span class="sub mode" hidden>show</span><div class="opt mode" hidden><button data-a="bmode" data-v="all">all</button><button data-a="bmode" data-v="eloquent">eloquent</button></div>
       </div>
       <div class="tool" data-t="cl">
         <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><span>m1 · classical</span>
@@ -140,7 +140,7 @@
       <dt>double-click</dt><dd>reset zoom</dd>
       <dt>drag</dt><dd>window / level</dd>
       <dt>hover</dt><dd>read HU · only that label</dd>
-      <dt>click</dt><dd>keep it · again: all</dd>
+      <dt>click</dt><dd>keep it · click more to add · again: drop</dd>
       <dt>right-click</dt><dd>measure: two dots give mm</dd>
       <dt>legend</dt><dd>hover: only that label · click: keep it</dd>
     </dl>
@@ -149,7 +149,7 @@
       <dt>pinch</dt><dd>zoom · two fingers also pan</dd>
       <dt>double-tap</dt><dd>reset zoom</dd>
       <dt>long press</dt><dd>measure: two dots give mm</dd>
-      <dt>tap</dt><dd>only that label · again: all</dd>
+      <dt>tap</dt><dd>keep that label · tap more to add · again: drop</dd>
       <dt class="q">crosshair</dt><dd class="q">tap to place · drag its middle</dd>
     </dl>
     <button id="legtab" hidden>legend</button>
