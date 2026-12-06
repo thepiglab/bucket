@@ -1161,7 +1161,7 @@ async function load(getBytes, scan = {}) {
   stage.classList.remove("ready");
   stage.classList.add("loading");
   // "preparing sample" then one, two, three dots, over and over (the span keeps its width)
-  const dots = $("loader").querySelector(".dots");
+  const dots = $("loader").querySelector(".ell");
   let tick = 0;
   const dotting = setInterval(() => { dots.textContent = ".".repeat(++tick % 4).padEnd(3); }, 350);
   dots.textContent = "   ";
