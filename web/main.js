@@ -1283,8 +1283,10 @@ async function load(getBytes, scan = {}) {
   $("msg").textContent = "";
   // the loading screen covers the stage from the first byte; a scan that fails to arrive
   // leaves the one on screen as it was
-  const had = stage.classList.contains("ready");
+  const had = stage.classList.contains("ready"), oldMeta = $("meta").textContent;
   let begun = false, shown = false;
+  // the scan's size line shows with the scan, not while the pig is still on screen
+  $("meta").textContent = "";
   stage.classList.remove("ready");
   stage.classList.add("loading");
   pigStart();
@@ -1318,19 +1320,19 @@ async function load(getBytes, scan = {}) {
     state.dims = [i[0], i[1], i[2]];
     state.spacing = [i[3], i[4], i[5]];
     setAxis(state.axis);
-    $("meta").textContent = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
+    const meta = `${i[0]} × ${i[1]} × ${i[2]}    ${Array.from(i.slice(3, 6), (v) => v.toFixed(2)).join(" × ")} mm`;
     stage.classList.add("ready");
     // let the pig finish climbing out before the scan shows
     pigDone();
     shown = true;
-    setTimeout(() => { if (live()) stage.classList.remove("loading"); }, 450);
+    setTimeout(() => { if (live()) { stage.classList.remove("loading"); $("meta").textContent = meta; } }, 450);
     readout();
     state.scan = scan;
     for (const b of $("tools").querySelectorAll("button")) b.disabled = false;
     await loadLabels(scan, live);
   } catch (err) {
     if (live()) $("msg").textContent = String(err.message ?? err);
-    if (live() && had && !begun) stage.classList.add("ready");
+    if (live() && had && !begun) { stage.classList.add("ready"); $("meta").textContent = oldMeta; }
   } finally {
     clearInterval(dotting);
     if (live() && !shown) { cancelAnimationFrame(pig.raf); stage.classList.remove("loading"); }
