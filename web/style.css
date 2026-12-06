@@ -253,10 +253,8 @@ header > * { flex: none; }
 #tools .off .dot { background: none; opacity: 0.6; }
 #tools [data-t="mma"] { --c: #40ebd9; }
 #tools [data-t="ai"] { --c: #ff5c8a; }
-#tools [data-t="brain"] { --c: #06d6a0; }
 #tools [data-t="cl"] { --c: #ffb347; }
-#tools .brain-row[hidden] { display: none; }
-#tools .brain-row > .bmodes { grid-column: 3 / -1; }
+#tools .ver[hidden] { display: none; }
 #tools .all { grid-column: 2 / 4; margin-top: 2px; white-space: nowrap; }
 #tools #cmp { grid-column: 4 / -1; margin-top: 2px; color: var(--dim); white-space: nowrap; }
 /* closest approach of the artery to the motor cortex: a header row, then one row per method */

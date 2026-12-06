@@ -51,12 +51,9 @@
         <button data-a="dl" hidden title="download the traced lines as .mma.json">save</button>
       </div>
       <div class="tool" data-t="ai">
-        <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">m1 · network</button>
-        <button data-a="run" title="find the motor cortex and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
-      </div>
-      <div class="tool brain-row" data-t="brain" hidden>
-        <button class="dot" data-a="vis" title="show / hide the other brain structures the network found"></button><span>whole brain</span>
-        <span class="ver bmodes"><button data-a="bmode" data-v="all" class="on" title="every structure">all</button><button data-a="bmode" data-v="eloquent" title="only sensory, motor and language cortex, insula, deep grey matter and ventricles">eloquent</button></span>
+        <button class="dot" data-a="vis" title="show / hide the whole-brain result (M1 and 16 more structures)"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">whole brain</button>
+        <button data-a="run" title="label M1 and 16 more brain structures with the neural network (9.5 M weights, 18 MB)">find</button><output></output>
+        <span class="ver bmodes" hidden><button data-a="bmode" data-v="all" class="on" title="every structure">all</button><button data-a="bmode" data-v="eloquent" title="only M1, sensory, motor and language cortex, insula, deep grey matter and ventricles">eloquent</button></span>
       </div>
       <div class="tool" data-t="cl">
         <button class="dot" data-a="vis" title="show / hide this motor cortex result"></button><button class="nm" data-a="solo" title="click to show only this one, again for both">m1 · classical</button>
@@ -80,7 +77,7 @@
       <dt>F</dt><dd>flip shown side</dd>
       <dt>C</dt><dd>slice cap</dd>
       <dt>L</dt><dd>layout: single / 2 × 2 (three planes and 3D)</dd>
-      <dt>M</dt><dd>labels: mma / m1 network / m1 classical / all / off</dd>
+      <dt>M</dt><dd>labels: mma / whole brain / m1 classical / all / off</dd>
       <dt>1–5</dt><dd>render preset</dd>
       <dt>R</dt><dd>reset view</dd>
       <dt>cube</dt><dd>click a face to snap the view</dd>

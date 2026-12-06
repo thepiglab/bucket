@@ -104,11 +104,11 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | right-click, hover | measuring dots and the HU readout work in every plane |
 | | click a plane's name / double-click it | make it the main plane |
 | anywhere | `H` | help overlay |
-| | `M` | cycle labels: MMA only / M1 network only / M1 classical only / all / off |
+| | `M` | cycle labels: MMA only / whole brain only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
 | | click a motor cortex name | flip between the network and the classical result (click again for both) |
 | | `trace` / `find` | run that tool; the result and time stay on the row |
-| | `all` / `eloquent` on the whole brain row | every structure the network found, or only the ones surgery steers around |
+| | `all` / `eloquent` on the whole brain row (after `find`) | every structure the network found, or only the ones surgery steers around |
 | legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
 | | `run all` | run all three; with both motor cortex results it shows their Dice |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
@@ -174,14 +174,14 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 5 / 6 | MMA groove / bony canal, L / R | green | all four | bony canal near the pterion, plus a thin inner-table strip along the traced lines |
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
-| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | after `find` on the `m1 · network` row | the same network run that finds M1 |
+| 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | after `find` on the `whole brain` row | the same network run that finds M1 |
 
 The network labels the whole brain in one run. Besides M1 it marks the postcentral gyrus (S1),
 superior frontal gyrus / SMA, paracentral lobule, caudal middle frontal (premotor), Broca's and
 Wernicke's areas and their right-side counterparts, superior parietal lobule, insula, the rest
 of the frontal cortex, temporal and occipital cortex, deep grey matter, lateral ventricles,
 white matter, the fluid around the brain with the 3rd and 4th ventricle, and brainstem with
-cerebellum. The `whole brain` row in the tools panel shows or hides them; `eloquent` keeps
+cerebellum. The `whole brain` row in the tools panel runs the network; its dot shows or hides the result (M1 included); `eloquent` keeps
 only sensory, motor and language cortex, insula, deep grey matter and the lateral ventricles.
 
 White matter and the fluid around the brain wrap everything else, so they are drawn on cut
