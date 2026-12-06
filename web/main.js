@@ -31,6 +31,11 @@ const AXES = [
 ];
 
 await init();
+// measuring by hand (see "measuring by hand" below); declared here because the panes'
+// pointer handlers can fire while the rest of the page is still loading
+let dotPending = null;      // first dot of a measurement not closed yet
+let dotHover = null;        // where the second dot would land: under the cursor
+const dotPairs = [];        // closed measurements: [a, b]
 const viewer = new Viewer(canvas);
 window.viewer = viewer; // for the console
 
@@ -734,9 +739,6 @@ function placeGaps2d() {
 // ---- measuring by hand: right-click places a dot, the second one closes a measurement ----
 // Dots are voxel positions. They sit on the slice that was shown when they were placed, so a
 // measurement can span slices: place one, move the slice, place the other.
-let dotPending = null;      // first dot of a measurement not closed yet
-let dotHover = null;        // where the second dot would land: under the cursor
-const dotPairs = [];        // closed measurements: [a, b]
 const dotMm = (a, b) => Math.hypot(...a.map((v, i) => (v - b[i]) * state.spacing[i]));
 const svgEl = (tag, attrs, text) => {
   const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
