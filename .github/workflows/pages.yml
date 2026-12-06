@@ -1,0 +1,50 @@
+# Build the viewer (Rust -> WebAssembly) and publish web/ to GitHub Pages.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "crate/**", "tools/mma/**", "build.sh", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crate
+      # must match the wasm-bindgen version in crate/Cargo.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.108
+      # wasm-opt (binaryen), installed with bun; build.sh uses it when it is on PATH
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --global binaryen
+      - run: ./build.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

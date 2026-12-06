@@ -1,8 +1,13 @@
 # bucket
 
-CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
+Head CT viewer in the browser. It labels the motor cortex and 16 more brain structures with a
+neural network, traces the middle meningeal artery, and measures how close the two come, all
+on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
 
-![orbit with slice scrubbing](docs/demo.webp)
+**Try it: <https://thepiglab.github.io/bucket/>** (published from `main` by
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml); the first scan is a 60 MB download).
+
+![orbit with slice scrubbing, whole-brain labels on](docs/demo.webp)
 
 ## Quick start
 
@@ -27,15 +32,15 @@ CT volume viewer in the browser. Rust → WebAssembly core, WebGL2 ray marching,
 
 ## Render presets
 
-![surface, bone, vessels, shell, mip](docs/presets.webp)
+![mip, bone, surface, vessels, shell](docs/presets.webp)
 
 | key | preset | shows |
 |---|---|---|
-| `1` | surface | skin, then bone |
+| `1` | mip | maximum intensity projection (the default) |
 | `2` | bone | bone only |
-| `3` | vessels | contrast-filled vessels (CTA) |
-| `4` | shell | faint skin over bone |
-| `5` | mip | maximum intensity projection |
+| `3` | surface | skin, then bone |
+| `4` | vessels | contrast-filled vessels (CTA) |
+| `5` | shell | faint skin over bone |
 
 ## Slice axes
 
@@ -175,6 +180,8 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
 | 11 to 38 | 16 more brain structures (list below), L / R | one hue per structure | after `find` on the `whole brain` row | the same network run that finds M1 |
+
+![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
 The network labels the whole brain in one run. Besides M1 it marks the postcentral gyrus (S1),
 superior frontal gyrus / SMA, paracentral lobule, caudal middle frontal (premotor), Broca's and

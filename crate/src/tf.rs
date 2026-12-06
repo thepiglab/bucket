@@ -14,6 +14,12 @@ const VESSEL: [f32; 3] = [0.78, 0.24, 0.19];
 const VESSEL_HI: [f32; 3] = [0.88, 0.56, 0.42];
 
 pub const PRESETS: &[Preset] = &[
+    Preset { name: "mip", mode: 1, points: &[] },
+    Preset {
+        name: "bone",
+        mode: 0,
+        points: &[(150.0, BONE, 0.0), (300.0, BONE, 1.0)],
+    },
     Preset {
         name: "surface",
         mode: 0,
@@ -23,11 +29,6 @@ pub const PRESETS: &[Preset] = &[
             (120.0, SKIN, 1.0),
             (300.0, BONE, 1.0),
         ],
-    },
-    Preset {
-        name: "bone",
-        mode: 0,
-        points: &[(150.0, BONE, 0.0), (300.0, BONE, 1.0)],
     },
     Preset {
         name: "vessels",
@@ -50,7 +51,6 @@ pub const PRESETS: &[Preset] = &[
             (300.0, BONE, 1.0),
         ],
     },
-    Preset { name: "mip", mode: 1, points: &[] },
 ];
 
 pub const LUT_SIZE: usize = 2048;
