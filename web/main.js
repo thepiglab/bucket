@@ -436,18 +436,24 @@ function applyShow() {
   if (soloIds && !$("legend").matches(":hover")) $("legend").querySelector("li.on")?.scrollIntoView({ block: "nearest" });
   $("legend").classList.toggle("solo", !!soloIds);
   for (const row of $("tools").querySelectorAll(".tool")) row.classList.toggle("off", !state.labels || !state.vis[row.dataset.t]);
-  // one button for the two modes: it names what is shown, a click flips it
-  const mode = $("tools").querySelector(".mode"), all = state.brainMode === "all";
-  mode.textContent = all ? "all" : "eloquent";
+  // two choices under the whole brain row, each with its options side by side: the one in use is bright
   const elo = mapIds.some((id) => id > 38)
     ? "eloquent cortex (motor, sensory, language, vision, hearing) with the insula, deep grey matter, brainstem and lateral ventricles"
     : "eloquent cortex (motor, sensory, language) with the insula, deep grey matter and lateral ventricles";
-  const net = MODELS[state.model], other = MODELS[state.model === "33" ? "101" : "33"], pick = $("tools").querySelector(".net");
-  pick.textContent = state.model;
-  pick.title = `network: ${net.name}, ${net.what} (${net.size})\nclick: run ${other.name}, ${other.what} (${other.size})`;
+  const net = MODELS[state.model];
+  for (const b of $("tools").querySelectorAll('[data-a="net"]')) {
+    const m = MODELS[b.dataset.v], on = b.dataset.v === state.model;
+    b.classList.toggle("on", on);
+    b.title = `${m.name}: labels ${m.what} (${m.size})\n${on ? "the network in use" : "click: run it on this scan"}`;
+    delete b.dataset.tip;
+  }
+  for (const b of $("tools").querySelectorAll('[data-a="bmode"]')) {
+    const on = b.dataset.v === state.brainMode;
+    b.classList.toggle("on", on);
+    b.title = `${b.dataset.v === "all" ? "every structure the network found" : `only ${elo}`}${on ? "\nshown now" : ""}`;
+    delete b.dataset.tip;
+  }
   $("tools").querySelector('[data-t="ai"] [data-a="run"]').title = `label ${net.what} with the neural network ${net.name} (${net.size})`;
-  mode.title = all ? `showing every structure\nclick: only ${elo}` : `showing only ${elo}\nclick: every structure`;
-  delete mode.dataset.tip;
   drawGaps();
 }
 const labelName = (id) => {
@@ -1428,13 +1434,13 @@ $("tools").addEventListener("click", (e) => {
     else { state.gap = !state.gap; applyShow(); invalidate(); }
   }
   else if (act === "net") {
-    if (toolBusy) return;
-    state.model = state.model === "33" ? "101" : "33";
+    if (toolBusy || e.target.dataset.v === state.model) return;
+    state.model = e.target.dataset.v;
     applyShow();
     runTool("ai");
   }
   else if (act === "bmode") {
-    state.brainMode = state.brainMode === "all" ? "eloquent" : "all";
+    state.brainMode = e.target.dataset.v;
     state.vis.ai = true;
     if (!state.labels) toggle("labels", true);
     else { applyShow(); readout(); invalidate(); }

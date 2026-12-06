@@ -241,7 +241,7 @@ header > * { flex: none; }
 /* tools panel (3D view, bottom right): one row per tool - dot (show / hide), name, run, result */
 #tools {
   position: absolute; bottom: 10px; right: 12px; z-index: 2; cursor: default;
-  display: grid; grid-template-columns: auto auto auto auto auto auto; gap: 0 10px; align-items: baseline;
+  display: grid; grid-template-columns: auto auto auto auto auto; gap: 0 10px; align-items: baseline;
   padding: 5px 10px 6px; line-height: 1.7; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line);
 }
 #stage:not(.ready) #tools { visibility: hidden; }
@@ -260,8 +260,14 @@ header > * { flex: none; }
   opacity: 0; visibility: hidden; transition: opacity 0.1s;
 }
 #tip.on { opacity: 1; visibility: visible; }
-#tools .tool > .mode { grid-column: 5; color: var(--fg); }
-#tools .tool > .mode:hover { color: var(--accent); }
+/* choices under the whole brain row, like the top bar's: a dim name, then the options, the one in use bright */
+#tools .tool > .opt { grid-column: 2 / -1; display: flex; gap: 10px; line-height: 1.5; color: var(--dim); }
+#tools .tool > .opt > span { min-width: 5ch; }
+#tools .opt button { color: var(--dim); }
+#tools .opt button.on { color: var(--fg); }
+#tools .opt button:hover { color: var(--accent); }
+#tools .opt button:disabled { opacity: 0.6; }
+body.touch #tools .tool > .opt { line-height: 2; }
 #tools .tool > span { color: var(--dim); }
 #tools output { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tools .tool.miss output { color: #f0a8a0; }
@@ -277,7 +283,6 @@ header > * { flex: none; }
 #tools [data-t="ai"] { --c: #ff5c8a; }
 #tools [data-t="cl"] { --c: #ffb347; }
 #tools .mode[hidden] { display: none; }
-#tools .tool > .net { grid-column: 6; }
 #tools #cmp { grid-column: 5; color: var(--dim); white-space: nowrap; }
 /* closest approach of the artery to the motor cortex: a header row, then one row per method */
 #tools #gap, #tools #gaps { display: contents; --c: #ffdb38; }

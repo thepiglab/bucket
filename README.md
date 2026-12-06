@@ -134,7 +134,8 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | | `M` | cycle labels: MMA only / whole brain only / M1 classical only / all / off |
 | tools panel | dot | show / hide that tool's result |
 | | `trace` / `find` | run that tool; a tick appears on the row, hover it for the result and the time |
-| | `all` / `eloquent` on the whole brain row | click to flip: every structure the network found, or only the ones surgery steers around |
+| | `show` `all` / `eloquent` under the whole brain row | every structure the network found, or only the ones surgery steers around |
+| | `model` `33` / `101` under the whole brain row | which network labels the brain; a click on the other one runs it |
 | legend | hover / click / shift-click | draw only that label / keep it that way (again or esc to undo) / keep several |
 | | `measure` | closest approach of the artery to the motor cortex: runs what is missing, then goes to the tightest spot |
 | | click a distance | go to that spot (slice and labels); the gold dot hides the markers |
@@ -200,12 +201,12 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
 | 11 to 38 | 15 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
-| 39 to 134 | the 50 structures of the finer network (second list below), L / R | one hue per structure | after a run in the viewer | the `33` / `101` button on the `whole brain` row |
+| 39 to 134 | the 50 structures of the finer network (second list below), L / R | one hue per structure | after a run in the viewer | `model` `101` under the `whole brain` row |
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
 There are two whole-brain networks, the same size (9.5 M weights, 18 MB) and the same speed.
-The button at the end of the `whole brain` row names the one in use and a click runs the other:
+The `model` line under the `whole brain` row lists both, the one in use in white; a click on the other runs it:
 
 - `33` (PIGMENT-33, the default, 33 classes): M1 and the 15 structures in the first table.
 - `101` (PIGMENT-101, 101 classes): M1 and the 50 structures in the second table. It splits what
@@ -295,7 +296,7 @@ holds the same tissue. The right-hand id is missing where one label covers both 
 | CSF | 47 | CSF | Fluid in the subarachnoid space around the brain. |
 
 The `whole brain` row in the tools panel runs the network; its dot shows or hides the result (M1 included).
-The button at the end of the row switches between two sets:
+The `show` line under it picks between two sets, again with the one in use in white:
 
 - `all`: every structure in the table.
 - `eloquent`: M1, S1, SMA, paracentral lobule, cMFG, Broca, Wernicke, insula, deep grey matter and
