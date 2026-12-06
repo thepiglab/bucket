@@ -972,6 +972,8 @@ const switches = {
   quad: (v) => {
     if (stage.classList.contains("quad") === v) return;
     stage.classList.toggle("quad", v);
+    // the legend starts open in 2 x 2 (folded on a small screen, where a pane is too small for it)
+    stage.classList.toggle("leg", v && !SMALL());
     viewer.zoom((v ? 1 : -1) * Math.log(0.8) / 0.0015); // the 3D pane is half as tall: sit closer (QUAD_ZOOM in the core)
     layout();
   },
