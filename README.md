@@ -191,7 +191,7 @@ From [ISLES'24](https://zenodo.org/records/17652035), unmodified, CC BY-NC-SA 4.
 
 ### Labels
 
-The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result. Hovering a legend row draws only that label (a swatch, only that side); a click keeps it drawn, more clicks add labels to the kept set, a click on a kept one drops it, and with none kept (or after esc) all are drawn again.
+The demo scans carry anatomical labels, drawn in both views with a legend; `M` cycles through MMA only, each motor cortex result only, all, and off; the dots in the tools panel show or hide one result. Hovering a legend row draws only that label (a swatch, only that side); a click keeps it drawn, more clicks add labels to the kept set, a click on a kept one drops it, and with none kept (or after esc) all are drawn again. In the 2 × 2 layout the legend is folded: the `legend` button in the main plane opens it.
 
 | id | structure | colour | scans | how |
 |---|---|---|---|---|
