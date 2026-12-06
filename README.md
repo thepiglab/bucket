@@ -206,7 +206,7 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
 There are two whole-brain networks, the same size (9.5 M weights, 18 MB) and the same speed.
-The `model` line under the `whole brain` row lists both, the one in use in white; a click on the other runs it:
+The `model` line under the `whole brain` row lists both, the one in use in white; a click on the other shows its result (stored with the demo scans; on your own scan it runs once):
 
 - `33` (PIGMENT-33, 33 classes): M1 and the 15 structures in the first table.
 - `101` (PIGMENT-101, the default, 101 classes): M1 and the 50 structures in the second table. It splits what
