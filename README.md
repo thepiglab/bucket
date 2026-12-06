@@ -72,9 +72,10 @@ it under the cursor. Anywhere else a drag is window / level, as in the single la
 
 ## Phones and tablets
 
-The page also works by touch. A phone is meant to be held sideways: 3D and slice side by side,
-the header one line you swipe, the tools panel and the legend folded behind a tab. Held
-upright, the two views stack and the slice ruler runs down the right edge. A phone starts on
+The page also works by touch. Held sideways, a phone shows 3D and slice side by side; held
+upright, the two views stack and the slice ruler runs down the right edge. The header is one
+line you swipe, and the tools panel and the legend fold behind a tab. The slice pane has an
+`axis` button at the bottom right, across from `legend`: a tap steps axial, coronal, sagittal. A phone starts on
 the non-contrast scan, which has a fifth of the slices.
 
 | where | gesture | does |
@@ -86,6 +87,7 @@ the non-contrast scan, which has a fifth of the slices.
 | | double-tap | reset the view / the zoom |
 | ruler | drag | pick the slice |
 | legend | tap a row | draw only that label; tap again for all |
+| axis | tap | next slice axis: axial, coronal, sagittal |
 | 2 × 2 | tap / drag the crosshair's middle | put the crosshair there / move it |
 
 Window / level by touch is the `window` list in the header.

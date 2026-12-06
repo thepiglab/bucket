@@ -541,6 +541,10 @@ function labelState() {
 }
 $("legtab").addEventListener("click", () => stage.classList.toggle("leg"));
 $("legtab").addEventListener("pointerdown", (e) => e.stopPropagation());
+// phones: the header's axis buttons are scrolled out of sight, so the slice pane has its own,
+// across from the legend one; a tap steps axial -> coronal -> sagittal
+$("axtab").addEventListener("click", () => setAxis([2, 0, 1][state.axis]));
+$("axtab").addEventListener("pointerdown", (e) => e.stopPropagation());
 
 let lineData = new Float32Array(0);
 const sideLines = new Map(); // side tag -> its line segments
@@ -924,6 +928,7 @@ function setAxis(axis) {
   state.k = viewer.slice();
   const { sides, edge } = AXES[axis];
   for (const b of $("axis").querySelectorAll("button")) b.classList.toggle("on", +b.dataset.v === axis);
+  $("axtab").textContent = ["sagittal", "coronal", "axial"][axis];
   $("below").querySelectorAll("button").forEach((b, i) => { b.textContent = sides[i]; });
   for (const [k, v] of Object.entries(edge)) v2.querySelector(`.o.${k}`).textContent = v;
   $("end-lo").textContent = sides[0][0].toUpperCase();
@@ -1418,6 +1423,5 @@ layout();
 $("tools").classList.toggle("shut", SMALL());
 const first = (TOUCH && SMALL() && scans.find((s) => /ncct/i.test(s.name))) || scans[0];
 if (first) $("scan").value = first.file;
-if (TOUCH && SMALL() && matchMedia("(orientation: portrait)").matches) setTimeout(() => status("turn the phone sideways for a wider view", { hold: 7000 }), 2500);
 if (first) loadScan(first);
 else $("msg").textContent = "drop a .nii or .nii.gz file";

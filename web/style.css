@@ -325,7 +325,7 @@ header > * { flex: none; }
    A phone is meant to be held sideways: 3D and slice side by side, the header one swipeable
    line, tools and legend folded behind a tab. Upright, the two views stack and the ruler
    runs down the right edge, under the thumb. */
-#tools .tab, #legtab { display: none; }
+#tools .tab, #legtab, #axtab { display: none; }
 /* two help lists per view: keys and mouse, or gestures on a touch screen; only one shows */
 body:not(.touch) #stage .help.touch { display: none; }
 body.touch #stage.show-help .help:not(.touch) { display: none; }
@@ -336,6 +336,8 @@ body.touch header { line-height: 38px; }
 body.touch #tools { line-height: 2.2; }
 body.touch #legend li { line-height: 1.9; }
 #legtab { position: absolute; left: 12px; bottom: 30px; color: var(--accent); line-height: 2; pointer-events: auto; }
+#axtab { position: absolute; right: 12px; bottom: 30px; color: var(--accent); line-height: 2; pointer-events: auto; }
+#axtab::before { content: "axis "; color: var(--dim); }
 #tools .tab { grid-column: 1 / -1; color: var(--accent); text-align: left; }
 
 @media (max-width: 900px), (max-height: 520px) {
@@ -352,12 +354,13 @@ body.touch #legend li { line-height: 1.9; }
   #tools { bottom: 6px; right: 6px; }
   #tools .tab { display: block; }
   #status { white-space: normal; }
-  #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(0, 0, 0, 0.7); }
+  #stage.leg #legend { padding: 4px 8px; margin-left: -8px; background: rgba(16, 16, 18, 0.9); border: 1px solid var(--line); }
   #tools.shut { padding: 0 10px; }
   #tools.shut > :not(.tab), #tools.shut #gap, #tools.shut #gaps { display: none; }
   #tools:not(.shut) .tab::after { content: " ×"; color: var(--dim); }
   #legtab:not([hidden]) { display: block; }
-  #stage.quad #legtab { display: none; }
+  #axtab { display: block; }
+  #stage.quad #legtab, #stage.quad #axtab { display: none; }
   #stage:not(.leg) #legend { display: none; }
   #stage.leg #legend { bottom: 56px; max-height: calc(100% - 110px); overflow-y: auto; touch-action: pan-y; }
   .help { font-size: 10px; line-height: 1.6; }
