@@ -1,6 +1,6 @@
 # bucket
 
-Head CT viewer in the browser. It labels the motor cortex and 15 more brain structures with a
+Head CT viewer in the browser. It labels the motor cortex and 50 more brain structures with a
 neural network, traces the middle meningeal artery, and measures how close the two come, all
 on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS shell.
 
@@ -201,15 +201,15 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 | 7 / 8 | M1 by the classical method, L / R | orange / blue | after a run in the viewer | `find` on the `m1 · classical` row |
 | 9 / 10 | M1 where network and classical agree, L / R | white | after both runs | set by the viewer |
 | 11 to 38 | 15 more brain structures (list below), L / R | one hue per structure | all four | the same network run that finds M1, stored with the scan; `find` on the `whole brain` row runs it again in the browser |
-| 39 to 134 | the 50 structures of the finer network (second list below), L / R | one hue per structure | after a run in the viewer | `model` `101` under the `whole brain` row |
+| 39 to 134 | the 50 structures of the finer network (second list below), L / R | one hue per structure | all four | the finer network's run, stored with the scan and shown first; `model` under the `whole brain` row switches between the two stored results without a run |
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
 There are two whole-brain networks, the same size (9.5 M weights, 18 MB) and the same speed.
 The `model` line under the `whole brain` row lists both, the one in use in white; a click on the other runs it:
 
-- `33` (PIGMENT-33, the default, 33 classes): M1 and the 15 structures in the first table.
-- `101` (PIGMENT-101, 101 classes): M1 and the 50 structures in the second table. It splits what
+- `33` (PIGMENT-33, 33 classes): M1 and the 15 structures in the first table.
+- `101` (PIGMENT-101, the default, 101 classes): M1 and the 50 structures in the second table. It splits what
   `33` lumps together: every cortical gyrus of the Desikan-Killiany atlas, each deep nucleus,
   the four ventricles, and the brainstem apart from the cerebellum. It is an early checkpoint
   of a network that is still training.

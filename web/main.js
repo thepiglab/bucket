@@ -238,7 +238,7 @@ function placeCross() {
 
 const state = {
   dims: [0, 0, 0], spacing: [1, 1, 1], axis: 2, n: 0, k: 0,
-  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", model: "33", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
+  scrub: false, live: false, vis: { mma: true, ai: true, cl: true }, brainMode: "all", model: "101", scan: null, below: true, cap: true, help: true, labels: true, gap: true, quad: false,
   level: 40, width: 80,
   load: 0,
 };
@@ -1272,6 +1272,7 @@ async function load(getBytes, scan = {}) {
 async function loadLabels(scan, live = () => true) {
   const set = scan;
   setLabels(null);
+  otherMap = null;
   viewer.clear_labelmap();
   setLabelmap([]);
   invalidate();
@@ -1293,7 +1294,11 @@ async function loadLabels(scan, live = () => true) {
     measureGaps();
     invalidate();
   }
+  // the other network's stored result: fetched behind the first one and kept in the core,
+  // so the model line switches to it without a run
+  otherMap = set.labelmap2 ? fetchBytes(set.labelmap2, () => {}).then((b) => { if (live()) viewer.keep_m1_labelmap(b); }).catch(() => {}) : null;
 }
+let otherMap = null;
 
 // ---- tools panel: the MMA tracer and the two motor cortex finders (Rust/WASM) ----
 // One row per tool: a dot that shows / hides its result, a run button and the last result.
@@ -1373,12 +1378,15 @@ let netOut = {};
 const rowOut = (row) => { const o = row.querySelector("output"); return { text: o.textContent, title: o.title || o.dataset.tip || "", done: row.classList.contains("done"), miss: row.classList.contains("miss") }; };
 // Switch the network. A result this scan already has (from a run, or stored with the scan)
 // is shown again as it is; only a network not run yet on this scan runs.
-function pickModel(model) {
+async function pickModel(model) {
   if (toolBusy || model === state.model || !state.n) return;
-  const row = toolRow("ai"), out = row.querySelector("output");
+  const row = toolRow("ai"), out = row.querySelector("output"), token = state.load;
   netOut[state.model] = rowOut(row);
   state.model = model;
-  if (!viewer.show_m1_kept(MODELS[model].classes)) { applyShow(); runTool("ai"); return; }
+  applyShow();
+  await otherMap; // the stored result may still be on its way
+  if (token !== state.load || state.model !== model || toolBusy) return;
+  if (!viewer.show_m1_kept(MODELS[model].classes)) { runTool("ai"); return; }
   const was = netOut[model] ?? { text: "", title: "", done: false, miss: false };
   out.textContent = was.text;
   out.title = was.title;
@@ -1490,7 +1498,7 @@ const DATA = new URLSearchParams(location.search).get("data");
 const scansUrl = new URL("scans.json", DATA ? DATA.replace(/\/?$/, "/") : location.href).href;
 const scans = await fetch(scansUrl).then((r) => (r.ok ? r.json() : [])).catch(() => []);
 for (const s of scans) {
-  for (const k of ["file", "lines", "labelmap"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
+  for (const k of ["file", "lines", "labelmap", "labelmap2"]) if (s[k]) s[k] = new URL(s[k], scansUrl).href;
 }
 $("scan").append(...scans.map((s) => new Option(s.name, s.file)));
 const loadScan = (s) => load((p) => fetchBytes(s.file, p), s);

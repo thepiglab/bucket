@@ -7,6 +7,8 @@ web/data/*
 !web/data/sub-stroke*_ses-01_ncct.nii.gz
 !web/data/sub-stroke*_ses-01_cta_labels.nii.gz
 !web/data/sub-stroke*_ses-01_ncct_labels.nii.gz
+!web/data/sub-stroke*_ses-01_cta_labels101.nii.gz
+!web/data/sub-stroke*_ses-01_ncct_labels101.nii.gz
 __pycache__/
 .DS_Store
 /data/

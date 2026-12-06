@@ -625,6 +625,39 @@ impl Viewer {
         Ok(p)
     }
 
+    /// Keep a stored label map of this scan (NIfTI bytes) as the result of the network that
+    /// made it, without drawing it: `show_m1_kept` brings it up. Returns its class count.
+    pub fn keep_m1_labelmap(&mut self, bytes: Vec<u8>) -> Result<u32, JsValue> {
+        let Some(vol) = self.vol.as_ref().filter(|_| self.ready) else { return Err(js("no volume loaded")) };
+        let (dims, raw) = Loader::new(bytes).map_err(js)?.decode_all().map_err(js)?;
+        if dims != vol.dims {
+            return Err(js(format!("label map is {dims:?}, volume is {:?}", vol.dims)));
+        }
+        let mut classes = 0;
+        let mut runs: Vec<(u8, u32)> = Vec::new();
+        for &v in &raw {
+            let m = match v {
+                3 | 4 | 11..=255 => v as u8,
+                9 | 10 => v as u8 - 6,
+                _ => 0,
+            };
+            if m >= 39 {
+                classes = 101;
+            } else if m >= 11 && classes == 0 {
+                classes = 33;
+            }
+            match runs.last_mut() {
+                Some((last, n)) if *last == m => *n += 1,
+                _ => runs.push((m, 1)),
+            }
+        }
+        if classes != 0 {
+            self.m1_kept.retain(|e| e.0 != classes);
+            self.m1_kept.push((classes, runs, [0.0; 3]));
+        }
+        Ok(classes)
+    }
+
     /// Which network's result is in the label map: 101, 33, or 0 for none.
     pub fn m1_shown(&self) -> u32 {
         let mut n = 0;
