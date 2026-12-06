@@ -1620,7 +1620,16 @@ addEventListener("drop", (e) => {
   const show = (el) => {
     tip.textContent = el.dataset.tip;
     tip.classList.add("on");
-    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    // a row laid out through its cells (display: contents) has no box of its own: use the cells'
+    let r = el.getBoundingClientRect();
+    if (!r.width && !r.height && el.children.length) {
+      const rs = [...el.children].map((c) => c.getBoundingClientRect()).filter((c) => c.width || c.height);
+      if (rs.length) {
+        const left = Math.min(...rs.map((c) => c.left)), top = Math.min(...rs.map((c) => c.top));
+        r = new DOMRect(left, top, Math.max(...rs.map((c) => c.right)) - left, Math.max(...rs.map((c) => c.bottom)) - top);
+      }
+    }
+    const w = tip.offsetWidth, h = tip.offsetHeight;
     const x = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2));
     const y = r.bottom + 8 + h > innerHeight ? r.top - h - 8 : r.bottom + 8;
     tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(6, y))}px)`;
