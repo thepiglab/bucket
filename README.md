@@ -114,7 +114,7 @@ the closest approach of the traced artery to the motor cortex ([below](#measurin
 | ruler | drag | select slice |
 | slice view | wheel / `↑ ↓` | step slice (shift ×10) |
 | | drag | window / level |
-| | hover | read HU (and label name) |
+| | hover | read HU and the label name; the structure under the cursor stands alone, as when its legend row is hovered |
 | | ctrl-wheel / pinch | zoom |
 | | shift-drag | pan when zoomed |
 | | double-click | reset zoom |

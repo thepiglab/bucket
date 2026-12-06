@@ -160,6 +160,9 @@ function bindPane(el, ax, main) {
     const named = p[4] && state.labels && shown(p[4]) ? `${labelName(p[4])}\n` : "";
     hu.textContent = p.length ? `${named}x ${p[0]}  y ${p[1]}  z ${p[2]}\n${p[3]} HU` : "";
     hoverDot(p);
+    // the structure under the cursor stands alone, as when its legend row is hovered
+    // (not over the legend itself, and not while a click keeps another set)
+    if (!e.target.closest("#legend")) hoverLabel(named ? p[4] : null);
     const part = grab(e);
     el.style.cursor = part === null ? "" : part === "both" ? "move" : part === PLANE_AXES[ax()][0] ? "ew-resize" : "ns-resize";
   });
@@ -172,7 +175,7 @@ function bindPane(el, ax, main) {
     drag = null;
   });
   el.addEventListener("pointercancel", (e) => { lift(e); drag = null; });
-  el.addEventListener("pointerleave", () => { hu.textContent = ""; hoverDot(null); });
+  el.addEventListener("pointerleave", () => { hu.textContent = ""; hoverDot(null); hoverLabel(null); });
   el.addEventListener("contextmenu", (e) => e.preventDefault());
   el.addEventListener("dblclick", (e) => {
     if (e.target.closest("button")) return;
@@ -510,6 +513,13 @@ function pinLegend(ids, add = false) {
   hoverIds = null;
   setSolo();
   applyShow();
+}
+function hoverLabel(id) {
+  if (pinIds) return;
+  const ids = id ? [id] : null;
+  if (String(ids) === String(hoverIds)) return;
+  hoverIds = ids;
+  setSolo();
 }
 $("legend").addEventListener("pointerover", (e) => { hoverIds = legendIds(e); setSolo(); });
 $("legend").addEventListener("pointerleave", () => { hoverIds = null; setSolo(); });
