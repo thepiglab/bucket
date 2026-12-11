@@ -395,8 +395,8 @@ const gapName = () => GAP_MODES.find(([m]) => m === gaps?.mode)?.[1] ?? "";
 // `state.labels` is the master switch (key M).
 // The whole brain row shows either every structure or only the ones a surgeon steers around.
 const MODELS = {
-  33: { classes: 33, file: "models/m1_unet3d_f16.bin", name: "PIGMENT-33", what: "M1 and 15 more brain structures", size: "9.5 M weights, 18 MB" },
-  101: { classes: 101, file: "models/pigment101_f16.bin", name: "PIGMENT-101", what: "M1 and 50 more brain structures", size: "9.5 M weights, 18 MB" },
+  33: { classes: 33, file: "models/pigment33_v2_wasm_f16.bin", name: "PIGMENT-33 v2", what: "M1 and 15 more brain structures", size: "9.5 M weights, 19 MB" },
+  101: { classes: 101, file: "models/pigment101_v2_wasm_f16.bin", name: "PIGMENT-101 v2", what: "M1 and 50 more brain structures", size: "9.5 M weights, 19 MB" },
 };
 const ELOQUENT_IDS = new Set([11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 31, 32, 33, 34]);
 // Structures that wrap the others (CSF around the brain, white matter; "wrap" in labels.json)

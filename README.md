@@ -6,7 +6,12 @@ on your own machine: Rust → WebAssembly core, WebGL2 ray marching, thin JS she
 
 **Try it: <https://thepiglab.github.io/bucket/>**
 
-**Training code for the networks: [thepiglab/pigment](https://github.com/thepiglab/pigment)**
+| | |
+|---|---|
+| the networks, in every size | [PIGMENT-101](https://huggingface.co/mkieffer/pigment-101) · [PIGMENT-33](https://huggingface.co/mkieffer/pigment-33) |
+| how they were trained | [thepiglab/pigment](https://github.com/thepiglab/pigment) |
+| the artery measurement on 11,736 public scans | [artery atlas](https://huggingface.co/datasets/mkieffer/pigment-mma-m1-atlas) |
+| all of it in one place | [PIGMENT collection](https://huggingface.co/collections/mkieffer/pigment-head-ct-parcellation-and-mma-m1-atlas-6b15cecfb7a2319cda537779) |
 
 ![orbit with slice scrubbing, whole-brain labels on](docs/demo.webp)
 
@@ -211,14 +216,26 @@ The demo scans carry anatomical labels, drawn in both views with a legend; `M` c
 
 ![The labelled brain turning, then single structures picked out from the legend](docs/brain.webp)
 
-There are two whole-brain networks, the same size (9.5 M weights, 18 MB) and the same speed.
+There are two whole-brain networks, the same size (9.5 M weights, 19 MB) and the same speed.
 The `model` line under the `whole brain` row lists both, the one in use in white; a click on the other shows its result (stored with the demo scans; on your own scan it runs once):
 
 - `33` (PIGMENT-33, 33 classes): M1 and the 15 structures in the first table.
 - `101` (PIGMENT-101, the default, 101 classes): M1 and the 50 structures in the second table. It splits what
   `33` lumps together: every cortical gyrus of the Desikan-Killiany atlas, each deep nucleus,
-  the four ventricles, and the brainstem apart from the cerebellum. It is an early checkpoint
-  of a network that is still training.
+  the four ventricles, and the brainstem apart from the cerebellum.
+
+Both are the browser-size members of larger families; the other sizes are on the model cards.
+
+| network | file | Dice, motor cortex | Dice, all structures | model card |
+|---|---|---|---|---|
+| `101` | `web/models/pigment101_v2_wasm_f16.bin` | 0.85 | 0.72 (100 structures) | [PIGMENT-101](https://huggingface.co/mkieffer/pigment-101) |
+| `33` | `web/models/pigment33_v2_wasm_f16.bin` | 0.86 | 0.77 (32 structures) | [PIGMENT-33](https://huggingface.co/mkieffer/pigment-33) |
+
+Dice is on 142 held-out scans, against labels made automatically from each patient's MRI.
+
+![The same brain with the 33-class labels](docs/brain33.webp)
+
+The `33` result on the same scan.
 
 Each network labels the whole brain in one run, left and right separately except where noted.
 The names in the first column are the ones in the legend.
@@ -421,7 +438,7 @@ on the CT scans themselves; the network never saw those labels.
 | run | command | output |
 |---|---|---|
 | in the browser | load or drop a scan, click `find` in the tools panel | label ids 3 / 4 on the scan, volumes on its row in the panel |
-| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/m1_unet3d_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right); add `--whole-brain` for the other structures (ids 11 to 38; with `pigment101_f16.bin`, ids 11 to 106, which the viewer shifts to 39 to 134) |
+| scans on disk | `cd tools/mma && cargo run --release --bin m1-seg -- --weights ../../web/models/pigment33_v2_wasm_f16.bin --out-dir out <scan>.nii.gz ...` | `out/<scan>_m1_seg.nii.gz` (3 = left, 4 = right); add `--whole-brain` for the other structures (ids 11 to 38; with `pigment101_v2_wasm_f16.bin`, ids 11 to 106, which the viewer shifts to 39 to 134) |
 
 How well it reproduces the teacher. Every one of the 298 ISLES'24 scans (149 subjects) was scored
 by a network trained without that subject (five folds, same recipe as the shipped network),
@@ -449,11 +466,12 @@ it reaches Dice 0.87 and a surface distance of 0.8 mm. A scan takes 2.5 to 4.5 s
 and 0.6 to 2 s with `m1-seg` (reading the file included). The network has 2.8 M weights (5.7 MB as 16-bit floats).
 
 The numbers in this section are for that M1-only network. The network the viewer ships now
-(`web/models/m1_unet3d_f16.bin`, 9.5 M weights, 18 MB) is a later one that labels 15 more
+(`web/models/pigment33_v2_wasm_f16.bin`, 9.5 M weights, 19 MB) is a later one that labels 15 more
 structures in the same run (see [Labels](#labels)); its M1 goes through the same full-resolution
 refinement, and a scan takes 6 to 11 s in the browser. The 101-class network
-(`web/models/pigment101_f16.bin`) has the same layers with a wider last one. Their training
-scripts and held-out numbers are not in this repository yet.
+(`web/models/pigment101_v2_wasm_f16.bin`) has the same layers with a wider last one. Their
+training code is in [thepiglab/pigment](https://github.com/thepiglab/pigment) and their
+held-out numbers are in the table under [Labels](#labels) and on the model cards.
 
 | check | result |
 |---|---|
@@ -565,7 +583,7 @@ turn and the narrowest width, and for how much of the artery runs within 5 and 1
 | how | cortex surface voxels in a bounding-volume tree, exact point-to-segment distance per artery piece (`tools/mma/src/distance.rs`); checked against brute force in a unit test |
 | the way there | the traced branches joined into a graph, shortest path from the entry to each spot (`tools/mma/src/routing.rs`) |
 | time | 0.2 s for the nearest branch of each side, 0.6 s for five and 1 s for ten in the browser (0188 CTA, 512 × 512 × 451); most of it is the width estimate at each spot |
-| scans on disk | `cd tools/mma && cargo run --release --bin mma-m1-dist -- --scan <scan>.nii.gz --m1-weights ../../web/models/m1_unet3d_f16.bin --out dist.json` |
+| scans on disk | `cd tools/mma && cargo run --release --bin mma-m1-dist -- --scan <scan>.nii.gz --m1-weights ../../web/models/pigment33_v2_wasm_f16.bin --out dist.json` |
 
 On the four demo scans the distances are 0.2 to 2.2 mm, about the size of a voxel and of the motor cortex
 masks' own error (1.3 mm against the MRI reference), and the two methods disagree by up to 1.4 mm on
