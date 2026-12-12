@@ -84,6 +84,13 @@ struct SavedMmaDoc<'a> {
     sides: std::collections::BTreeMap<&'static str, SavedMmaSide<'a>>,
 }
 
+fn basename_only(p: &Path) -> String {
+    p.file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
 fn usage(bin: &str) -> String {
     format!(
         "Usage: {bin} [OPTIONS]\n\
@@ -437,7 +444,7 @@ fn run_batch(
     );
 
     jobs.par_iter().for_each(|job| {
-        let res = (|| -> Result<(), String> {
+        let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
             let vol = match &job.scan {
                 Some(p) => Some(load_canonical_ras(p)?),
                 None => None,
@@ -449,7 +456,7 @@ fn run_batch(
                 let txt = fs::read_to_string(mp).map_err(|e| format!("read {}: {e}", mp.display()))?;
                 let doc: ParsedMmaDoc =
                     serde_json::from_str(&txt).map_err(|e| format!("parse {}: {e}", mp.display()))?;
-                (doc.left_segments().to_vec(), doc.right_segments().to_vec(), mp.display().to_string())
+                (doc.left_segments().to_vec(), doc.right_segments().to_vec(), basename_only(mp))
             } else {
                 let v = vol.as_ref().ok_or("batch job needs scan or mma")?;
                 let (l, r) = trace_mma_segments(v)?;
@@ -499,7 +506,7 @@ fn run_batch(
                     route_cfg,
                 );
                 results.push(MethodOutput {
-                    method: format!("mask:{}", m1_path.display()),
+                    method: format!("mask:{}", basename_only(m1_path)),
                     distance_ms: (ms * 100.0).round() / 100.0,
                     routing_ms: routing.as_ref().map(|_| (ms * 100.0).round() / 100.0),
                     report: rep,
@@ -563,7 +570,7 @@ fn run_batch(
                 }
             }
             let payload = CliOutput {
-                scan: job.scan.as_ref().map(|p| p.display().to_string()),
+                scan: job.id.clone().or_else(|| job.scan.as_deref().map(basename_only)),
                 mma_source,
                 dims: out_dims,
                 results,
@@ -571,7 +578,17 @@ fn run_batch(
             let s = serde_json::to_string(&payload).map_err(|e| format!("json: {e}"))?;
             fs::write(&job.out, s).map_err(|e| format!("write {}: {e}", job.out.display()))?;
             Ok(())
-        })();
+        })) {
+            Ok(r) => r,
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                    .unwrap_or("unknown panic");
+                Err(format!("panic: {msg}"))
+            }
+        };
 
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
         if let Err(err) = res {
@@ -646,7 +663,7 @@ fn main() -> Result<(), String> {
         (
             doc.left_segments().to_vec(),
             doc.right_segments().to_vec(),
-            mp.display().to_string(),
+            basename_only(mp),
         )
     } else {
         let v = vol.as_ref().ok_or("no --scan loaded")?;
@@ -696,7 +713,7 @@ fn main() -> Result<(), String> {
             if let Some(r) = &rr.right { print_routing_side("mask", r); }
         }
         results.push(MethodOutput {
-            method: format!("mask:{}", m1_path.display()),
+            method: format!("mask:{}", basename_only(m1_path)),
             distance_ms: (dt_ms * 100.0).round() / 100.0,
             routing_ms,
             report: rep,
@@ -793,7 +810,7 @@ fn main() -> Result<(), String> {
 
     if let Some(out_p) = &args.out {
         let payload = CliOutput {
-            scan: args.scan.as_ref().map(|p| p.display().to_string()),
+            scan: args.scan.as_deref().map(basename_only),
             mma_source,
             dims: out_dims,
             results,

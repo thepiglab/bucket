@@ -1020,16 +1020,23 @@ fn find_pterion_root(f: &VascularField, n: usize) -> (usize, usize) {
         })
         .collect();
     let score_sm = gaussian_filter_2d(&score, n, n, 1.2);
-    let mut best_i = 0usize;
+    let mut best_i: Option<usize> = None;
     let mut best_v = f32::NEG_INFINITY;
     for i in 0..tot {
-        let val = if pwin[i] { score_sm[i] } else { 0.0 };
-        if val > best_v {
+        if !pwin[i] {
+            continue;
+        }
+        let val = score_sm[i];
+        if val.is_finite() && val > best_v {
             best_v = val;
-            best_i = i;
+            best_i = Some(i);
         }
     }
-    (best_i / n, best_i % n)
+    let chosen = best_i
+        .or_else(|| (0..tot).find(|&i| pwin[i]))
+        .or_else(|| (0..tot).find(|&i| f.roi[i]))
+        .unwrap_or(0);
+    (chosen / n, chosen % n)
 }
 
 #[derive(Copy, Clone)]
@@ -1080,7 +1087,17 @@ fn solve_anisotropic_dijkstra(
         }
     }
     let num_nodes = ys.len();
-    let root_id = idx_map[root_yx.0 * n + root_yx.1] as usize;
+    let root_raw = idx_map[root_yx.0 * n + root_yx.1];
+    if root_raw < 0 || num_nodes == 0 {
+        return (
+            vec![f64::INFINITY; num_nodes],
+            vec![-1i32; num_nodes],
+            idx_map,
+            ys,
+            xs,
+        );
+    }
+    let root_id = root_raw as usize;
 
     let mut pixel_cost = vec![0.0f64; tot];
     for i in 0..tot {
